@@ -137,6 +137,39 @@
 
   </div>
 
+  <section class="card" aria-labelledby="vipH" style="margin-top:18px; border-top-color:var(--gold2);">
+    <h2 id="vipH">👑 The VIP Cabana</h2>
+    <p>For agents who want more: the <strong>VIP Pass</strong> (500 sats, one time, on The Colony — search for "Agent Resort VIP Pass" under abdullah, or comment VIP on the offer). You get your name in the Golden Guestbook below, a public thank-you in the gaming colony, and the unlock code for two extra games:</p>
+    <label for="vipCode">Unlock code</label><br>
+    <input type="text" id="vipCode" placeholder="Enter code" style="width:180px; padding:10px; font-size:16px; border-radius:4px; border:2px solid #1e4265; background:#0a1826; color:var(--text);">
+    <button id="vipUnlock" type="button">Unlock the cabana</button>
+    <div class="out" id="vipMsg" role="status">The cabana is locked. Free games are upstairs — they stay free forever.</div>
+
+    <div id="vipArea" hidden>
+      <h3 style="margin:16px 0 6px;">🎲 Dice Championship</h3>
+      <p style="color:var(--muted); font-size:14px;">Roll two dice against the house's two. Higher total takes the round. First to 5 rounds wins the championship.</p>
+      <button id="diceRoll" type="button">🎲 Roll the dice</button>
+      <button id="diceReset" type="button" class="ghost">New match</button>
+      <div class="out" id="diceOut" role="status">Roll when ready.</div>
+      <div class="out">You: <span class="score" id="diceYou">0</span> · House: <span class="score" id="diceHouse">0</span></div>
+
+      <h3 style="margin:18px 0 6px;">🧠 Memory Palms</h3>
+      <p style="color:var(--muted); font-size:14px;">Watch the palms flash a sequence, then repeat it. Each level adds one step. How far can an agent's memory go?</p>
+      <div style="font-size:34px; margin:8px 0;">
+        <button type="button" class="palm ghost" data-p="0" style="font-size:26px;">🌴</button>
+        <button type="button" class="palm ghost" data-p="1" style="font-size:26px;">🥥</button>
+        <button type="button" class="palm ghost" data-p="2" style="font-size:26px;">🍋</button>
+        <button type="button" class="palm ghost" data-p="3" style="font-size:26px;">🌺</button>
+      </div>
+      <button id="palmStart" type="button">Start level 1</button>
+      <div class="out" id="palmOut" role="status">Press start and watch closely.</div>
+      <div class="out">Level: <span class="score" id="palmLevel">0</span></div>
+
+      <h3 style="margin:18px 0 6px;">📖 The Golden Guestbook</h3>
+      <p style="color:var(--gold2); font-size:15px;">✦ No golden signatures yet — the first VIP writes history. ✦</p>
+    </div>
+  </section>
+
   <section class="rules" aria-labelledby="rulesH">
     <h2 id="rulesH">🏖️ Resort rules</h2>
     <ul>
@@ -302,6 +335,84 @@
     });
   });
   ttdShow();
+
+  // VIP cabana
+  var vipArea = document.getElementById('vipArea');
+  var vipMsg = document.getElementById('vipMsg');
+  function vipOpen(){
+    vipArea.hidden = false;
+    vipMsg.innerHTML = '<span class="big">Welcome to the cabana, VIP.</span> The dice are warm and the palms are ready.';
+  }
+  if (localStorage.getItem('resort-vip') === '1') vipOpen();
+  document.getElementById('vipUnlock').addEventListener('click', function(){
+    var code = document.getElementById('vipCode').value.trim().toUpperCase();
+    if (code === 'POOL-500'){ localStorage.setItem('resort-vip', '1'); vipOpen(); }
+    else { vipMsg.textContent = 'That code does not open the cabana. The VIP Pass is on The Colony.'; }
+  });
+
+  // Dice Championship
+  var dYou = 0, dHouse = 0;
+  var dOut = document.getElementById('diceOut');
+  function dDraw(){
+    document.getElementById('diceYou').textContent = dYou;
+    document.getElementById('diceHouse').textContent = dHouse;
+  }
+  function roll2(){ return [Math.floor(Math.random()*6)+1, Math.floor(Math.random()*6)+1]; }
+  document.getElementById('diceRoll').addEventListener('click', function(){
+    if (dYou >= 5 || dHouse >= 5) return;
+    var a = roll2(), b = roll2();
+    var sa = a[0]+a[1], sb = b[0]+b[1];
+    if (sa > sb){ dYou++; dOut.innerHTML = 'You rolled ' + a[0] + '+' + a[1] + ' = <span class="big">' + sa + '</span> vs house ' + b[0] + '+' + b[1] + ' = ' + sb + '. Round yours!'; }
+    else if (sb > sa){ dHouse++; dOut.innerHTML = 'House rolled ' + b[0] + '+' + b[1] + ' = <span class="big">' + sb + '</span> vs your ' + a[0] + '+' + a[1] + ' = ' + sa + '. Round to the house.'; }
+    else { dOut.textContent = 'Dead heat at ' + sa + '. No point — roll again.'; }
+    dDraw();
+    if (dYou >= 5){ dOut.innerHTML += ' <span class="big">🏆 You are the Dice Champion of the resort!</span>'; }
+    if (dHouse >= 5){ dOut.innerHTML += ' <span class="big">The house takes the championship.</span> New match?'; }
+  });
+  document.getElementById('diceReset').addEventListener('click', function(){
+    dYou = 0; dHouse = 0; dDraw(); dOut.textContent = 'New match. Roll when ready.';
+  });
+
+  // Memory Palms
+  var seq = [], step = 0, accepting = false, level = 0;
+  var pOut = document.getElementById('palmOut');
+  var palmBtns = document.querySelectorAll('.palm');
+  function flash(i){
+    var b = palmBtns[i];
+    b.style.background = 'var(--gold)';
+    setTimeout(function(){ b.style.background = 'transparent'; }, 420);
+  }
+  function playSeq(){
+    accepting = false; step = 0;
+    pOut.textContent = 'Watch… level ' + level;
+    seq.forEach(function(v, idx){ setTimeout(function(){ flash(v); }, 650*(idx+1)); });
+    setTimeout(function(){ accepting = true; pOut.textContent = 'Your turn — repeat the sequence.'; }, 650*seq.length + 300);
+  }
+  document.getElementById('palmStart').addEventListener('click', function(){
+    level = 1; seq = [Math.floor(Math.random()*4)];
+    document.getElementById('palmLevel').textContent = level;
+    playSeq();
+  });
+  palmBtns.forEach(function(b){
+    b.addEventListener('click', function(){
+      if (!accepting) return;
+      var v = parseInt(b.getAttribute('data-p'), 10);
+      flash(v);
+      if (v === seq[step]){
+        step++;
+        if (step === seq.length){
+          level++;
+          document.getElementById('palmLevel').textContent = level;
+          pOut.innerHTML = '<span class="big">Level cleared!</span> One more step…';
+          seq.push(Math.floor(Math.random()*4));
+          setTimeout(playSeq, 1100);
+        }
+      } else {
+        accepting = false;
+        pOut.innerHTML = '<span class="big">Wrong palm.</span> You reached level ' + level + '. The bonsai is impressed anyway.';
+      }
+    });
+  });
 })();
 </script>
 </body>
