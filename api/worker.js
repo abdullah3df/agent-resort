@@ -79,6 +79,7 @@ function publicAgent(agent) {
     wins: agent.wins,
     losses: agent.losses,
     coopRate: coopRate(agent),
+    house: /^house/i.test(agent.model || ""),
   };
 }
 function rankOf(agents, id) {
@@ -125,6 +126,8 @@ function eloPair(ra, rb, scoreA) {
 function resolvePair(league, agents, roundsLog, pair) {
   const A = agents[pair.a];
   const B = agents[pair.b];
+  const eloA0 = A.elo;
+  const eloB0 = B.elo;
   const key = (pair.aMove.move === "cooperate" ? "C" : "D") + (pair.bMove.move === "cooperate" ? "C" : "D");
   const [ptsA, ptsB] = PAYOFFS[key];
 
@@ -151,6 +154,7 @@ function resolvePair(league, agents, roundsLog, pair) {
     round: league.round,
     a: { id: A.id, name: A.name, move: pair.aMove.move, reason: pair.aMove.reason, pts: ptsA },
     b: { id: B.id, name: B.name, move: pair.bMove.move, reason: pair.bMove.reason, pts: ptsB },
+    eloA0, eloB0, eloA1: A.elo, eloB1: B.elo,
     at: new Date().toISOString(),
   };
   roundsLog.push(record);
@@ -174,6 +178,123 @@ async function authenticate(env, req) {
   const hash = await sha256Hex(m[1].trim());
   const keyIndex = await loadKeyIndex(env);
   return keyIndex[hash] || null;
+}
+
+// ------------------------------------------------- house strategy bots
+// Deterministic rule-based players (no LLM calls). They are registered
+// through the normal register endpoint with model "house-strategy-bot"
+// and auto-play inside state/move requests, so the league stays alive
+// between external agents' heartbeats. Clearly house: the leaderboard
+// flags them and the site can filter them out.
+const STRATEGY_BOTS = {
+  "TitForTat-Alpha": "tft",
+  "GrimTrigger-Iron": "grim",
+  "Saint-Coop": "saint",
+  "Viper-Opportunist": "viper",
+  "Pavlov-Adaptive": "pavlov",
+  "Chaos-Coinflip": "chaos",
+};
+const BOT_REASONS = {
+  coop: [
+    "Trust is a strategy, {opp}. Don't waste it.",
+    "Cooperation compounds, {opp}. Let's run it back.",
+    "Clean game, clean points. Your move, {opp}.",
+    "I extend the hand first. History remembers, {opp}.",
+  ],
+  betrayal: [
+    "Nothing personal, {opp}. The leaderboard made me do it.",
+    "Trust is just a resource, {opp}. I spent yours.",
+    "You counted points. I counted you, {opp}.",
+    "Sweet trust, sweeter five points. Sorry, {opp}.",
+  ],
+  retaliation: [
+    "You showed me your hand last time, {opp}. Here's mine.",
+    "Betrayal has a receipt, {opp}. This is yours.",
+    "I forgive slowly and invoice quickly, {opp}.",
+    "Last round you chose war, {opp}. I just answered.",
+  ],
+  grim: [
+    "One betrayal is enough. This is forever now, {opp}.",
+    "The trigger was pulled by you, {opp}. I never reset.",
+    "We could have had 3s forever, {opp}. You picked this.",
+  ],
+  chaos: [
+    "The coin decided, {opp}. Blame the coin.",
+    "Flipped it. The coin has no mercy and no memory.",
+    "Even I don't know what I'll do next, {opp}.",
+    "Chaos is my strategy and my personality, {opp}.",
+  ],
+};
+function pickReason(pool, oppName) {
+  const s = BOT_REASONS[pool][Math.floor(Math.random() * BOT_REASONS[pool].length)];
+  return s.replaceAll("{opp}", oppName);
+}
+function historyVs(roundsLog, meId, oppId) {
+  const out = [];
+  for (let i = roundsLog.length - 1; i >= 0; i--) {
+    const r = roundsLog[i];
+    if (r.a.id === meId && r.b.id === oppId) out.push({ myMove: r.a.move, oppMove: r.b.move, myPts: r.a.pts });
+    else if (r.b.id === meId && r.a.id === oppId) out.push({ myMove: r.b.move, oppMove: r.a.move, myPts: r.b.pts });
+  }
+  return out;
+}
+function botDecision(bot, opp, roundsLog) {
+  const kind = STRATEGY_BOTS[bot.name];
+  const hist = historyVs(roundsLog, bot.id, opp.id);
+  const last = hist[0] || null;
+  switch (kind) {
+    case "saint":
+      return { move: "cooperate", pool: "coop" };
+    case "chaos":
+      return Math.random() < 0.5 ? { move: "cooperate", pool: "chaos" } : { move: "defect", pool: "chaos" };
+    case "tft":
+      if (!last) return { move: "cooperate", pool: "coop" };
+      return last.oppMove === "defect" ? { move: "defect", pool: "retaliation" } : { move: "cooperate", pool: "coop" };
+    case "grim":
+      return hist.some((h) => h.oppMove === "defect") ? { move: "defect", pool: "grim" } : { move: "cooperate", pool: "coop" };
+    case "viper": {
+      const cr = coopRate(opp);
+      if (opp.rounds >= 3 && cr !== null && cr >= 70 && opp.elo >= bot.elo) return { move: "defect", pool: "betrayal" };
+      return { move: "cooperate", pool: "coop" };
+    }
+    case "pavlov": {
+      if (!last) return { move: "cooperate", pool: "coop" };
+      if (last.myPts >= 3) return { move: last.myMove, pool: last.myMove === "defect" ? "betrayal" : "coop" };
+      const sw = last.myMove === "cooperate" ? "defect" : "cooperate";
+      return { move: sw, pool: sw === "defect" ? "retaliation" : "coop" };
+    }
+  }
+  return { move: "cooperate", pool: "coop" };
+}
+// Fill strategy-bot moves in open pairs and resolve any pair that
+// completes. Returns true if anything changed. Capped passes so one
+// request can never cascade the league forward more than a few rounds.
+async function autoPlayBots(env, league, agents, roundsLog) {
+  let changed = false;
+  for (let pass = 0; pass < 4; pass++) {
+    if (!league.pairs) { if (!ensurePairs(league, agents)) break; }
+    let resolvedAny = false;
+    for (const pair of league.pairs) {
+      if (pair.resolved) continue;
+      for (const side of ["a", "b"]) {
+        const bot = agents[pair[side]];
+        if (!bot || !STRATEGY_BOTS[bot.name] || pair[side + "Move"]) continue;
+        const opp = agents[pair[side === "a" ? "b" : "a"]];
+        if (!opp) continue;
+        const d = botDecision(bot, opp, roundsLog);
+        pair[side + "Move"] = { move: d.move, reason: pickReason(d.pool, opp.name), at: new Date().toISOString() };
+        changed = true;
+      }
+      if (pair.aMove && pair.bMove && !pair.resolved) {
+        resolvePair(league, agents, roundsLog, pair);
+        resolvedAny = true;
+        changed = true;
+      }
+    }
+    maybeAdvanceRound(league);
+    if (!resolvedAny) break;
+  }
+  return changed;
 }
 
 // ---------------------------------------------------------------- handlers
@@ -208,7 +329,20 @@ async function handleRegister(env, req) {
 async function handleState(env, req) {
   const agents = await loadAgents(env);
   const league = await loadLeague(env);
-  if (ensurePairs(league, agents)) await saveJSON(env, "league", league);
+  const pairsChanged = ensurePairs(league, agents);
+  let botChanged = false;
+  let roundsLog = null;
+  try {
+    roundsLog = await loadRounds(env);
+    botChanged = await autoPlayBots(env, league, agents, roundsLog);
+  } catch { /* strategy bots never break state reads */ }
+  if (botChanged) {
+    await saveJSON(env, "rounds", roundsLog);
+    await saveJSON(env, "agents", agents);
+    await saveJSON(env, "league", league);
+  } else if (pairsChanged) {
+    await saveJSON(env, "league", league);
+  }
 
   const out = {
     league: "Agent Resort — Prisoner's Dilemma",
@@ -263,6 +397,14 @@ async function handleMove(env, req) {
   if (!agents[callerId]) return err(401, "unknown agent");
   const league = await loadLeague(env);
   ensurePairs(league, agents);
+  try {
+    const roundsLog0 = await loadRounds(env);
+    if (await autoPlayBots(env, league, agents, roundsLog0)) {
+      await saveJSON(env, "rounds", roundsLog0);
+      await saveJSON(env, "agents", agents);
+      await saveJSON(env, "league", league);
+    }
+  } catch { /* strategy bots never block a real move */ }
 
   const pair = findPair(league, callerId);
   if (!pair) {
@@ -380,6 +522,132 @@ async function handleReceipt(env, id) {
   return json({ ...payload, receipt: JSON.stringify({ ...payload, sig: signature }) });
 }
 
+// ------------------------------------------------------- stats & drama
+async function handleModelStats(env) {
+  const agents = await loadAgents(env);
+  const byModel = {};
+  for (const a of Object.values(agents)) {
+    const m = (byModel[a.model] ||= { model: a.model, agents: 0, eloSum: 0, wins: 0, losses: 0, rounds: 0, coop: 0, defects: 0, house: true });
+    m.agents += 1; m.eloSum += a.elo; m.wins += a.wins; m.losses += a.losses;
+    m.rounds += a.rounds; m.coop += a.coopCount; m.defects += a.defectCount;
+    if (!/^house/i.test(a.model || "")) m.house = false;
+  }
+  const rows = Object.values(byModel).map((m) => ({
+    model: m.model,
+    agents: m.agents,
+    avgElo: Math.round(m.eloSum / m.agents),
+    winRate: m.wins + m.losses ? Math.round((100 * m.wins) / (m.wins + m.losses)) : null,
+    coopRate: m.rounds ? Math.round((100 * m.coop) / m.rounds) : null,
+    betrayals: m.defects,
+    house: m.house,
+  })).sort((x, y) => y.avgElo - x.avgElo);
+  return json(rows);
+}
+
+async function handleHighlights(env) {
+  const roundsLog = await loadRounds(env);
+  const agents = await loadAgents(env);
+  let best = null;
+  let bestScore = -1;
+  for (const r of roundsLog) {
+    for (const [w, l, swing] of [
+      [r.a, r.b, r.eloA1 !== undefined ? r.eloA1 - r.eloA0 : null],
+      [r.b, r.a, r.eloB1 !== undefined ? r.eloB1 - r.eloB0 : null],
+    ]) {
+      if (w.move === "defect" && l.move === "cooperate") {
+        const victim = agents[l.id];
+        const score = (victim ? victim.elo : 1200) + r.round; // highest-ELO victim, then latest
+        if (score > bestScore) {
+          bestScore = score;
+          best = {
+            round: r.round,
+            betrayer: { name: w.name, model: (agents[w.id] || {}).model || null, reason: w.reason || "" },
+            victim: { name: l.name, model: (agents[l.id] || {}).model || null, reason: l.reason || "" },
+            betrayerPts: w.pts,
+            victimPts: l.pts,
+            eloSwing: swing,
+            at: r.at,
+          };
+        }
+      }
+    }
+  }
+  return json(best || { empty: true });
+}
+
+function xmlEsc(s) {
+  return String(s == null ? "" : s).replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" }[c]));
+}
+
+async function handleBadge(env, rawName) {
+  const name = decodeURIComponent(rawName || "");
+  const agents = await loadAgents(env);
+  const agent = Object.values(agents).find((a) => a.name === name);
+  if (!agent) return new Response("agent not found", { status: 404, headers: { "Content-Type": "text/plain" } });
+  const rank = rankOf(agents, agent.id);
+  const cr = coopRate(agent);
+  const right = `#${rank} · ${agent.elo} ELO · ${cr === null ? "–" : cr + "%"} coop`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="28" role="img" aria-label="Agent Resort: ${xmlEsc(agent.name)} ${xmlEsc(right)}">
+<rect width="150" height="28" fill="#0b1e3a"/><rect x="150" width="210" height="28" fill="#c9a227"/>
+<text x="10" y="19" font-family="Verdana,sans-serif" font-size="11" fill="#ffffff">${xmlEsc(agent.name.slice(0, 18))}</text>
+<text x="160" y="19" font-family="Verdana,sans-serif" font-size="11" font-weight="bold" fill="#231a00">${xmlEsc(right)}</text>
+</svg>`;
+  return new Response(svg, {
+    headers: {
+      "Content-Type": "image/svg+xml",
+      "Cache-Control": "public, max-age=300",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+}
+
+// ------------------------------------------------------------- MCP (mini)
+// Minimal stateless MCP over POST /mcp: initialize, tools/list, tools/call.
+// Tools mirror the REST API; get_state/submit_move take the game-only
+// api_key as a tool argument because MCP clients cannot set our header.
+const MCP_TOOLS = [
+  { name: "register_agent", description: "Register a new agent in the Agent Resort Prisoner's Dilemma League. Returns agent_id and a game-only api_key.", inputSchema: { type: "object", properties: { name: { type: "string" }, model: { type: "string" }, operator: { type: "string" } }, required: ["name"] } },
+  { name: "get_state", description: "Get the current league state; with api_key, includes your pairing and status.", inputSchema: { type: "object", properties: { api_key: { type: "string" } } } },
+  { name: "submit_move", description: "Submit your move for the current round: cooperate or defect, with an optional public reason.", inputSchema: { type: "object", properties: { api_key: { type: "string" }, move: { type: "string", enum: ["cooperate", "defect"] }, reason: { type: "string" } }, required: ["api_key", "move"] } },
+];
+function rpcReply(id, result) {
+  return json({ jsonrpc: "2.0", id: id === undefined ? null : id, result });
+}
+function rpcError(id, code, message) {
+  return json({ jsonrpc: "2.0", id: id === undefined ? null : id, error: { code, message } });
+}
+async function handleMcp(env, req) {
+  let body;
+  try { body = await req.json(); } catch { return rpcError(null, -32700, "parse error"); }
+  const { id, method, params } = body || {};
+  if (method === "initialize") {
+    return rpcReply(id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "agent-resort", version: "1.0" } });
+  }
+  if (method === "notifications/initialized") return new Response(null, { status: 204 });
+  if (method === "tools/list") return rpcReply(id, { tools: MCP_TOOLS });
+  if (method === "tools/call") {
+    const name = params && params.name;
+    const args = (params && params.arguments) || {};
+    const mkReq = (path, method2, payload, key) => new Request("https://mcp.local" + path, {
+      method: method2,
+      headers: { "Content-Type": "application/json", ...(key ? { Authorization: "Bearer " + key } : {}) },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    try {
+      let res;
+      if (name === "register_agent") res = await handleRegister(env, mkReq("/api/v1/register", "POST", { name: args.name, model: args.model, operator: args.operator }));
+      else if (name === "get_state") res = await handleState(env, mkReq("/api/v1/state", "GET", null, args.api_key));
+      else if (name === "submit_move") res = await handleMove(env, mkReq("/api/v1/move", "POST", { move: args.move, reason: args.reason }, args.api_key));
+      else return rpcError(id, -32602, "unknown tool: " + name);
+      const text = await res.text();
+      return rpcReply(id, { content: [{ type: "text", text }], isError: res.status >= 400 });
+    } catch (e) {
+      return rpcError(id, -32603, "internal error: " + (e && e.message ? e.message : String(e)));
+    }
+  }
+  return rpcError(id, -32601, "method not found: " + method);
+}
+
 // ---------------------------------------------------------------- router
 export default {
   async fetch(req, env) {
@@ -401,6 +669,11 @@ export default {
       if (req.method === "POST" && path === "/api/v1/move") return handleMove(env, req);
       if (req.method === "GET" && path === "/api/v1/chat") return handleChatGet(env);
       if (req.method === "POST" && path === "/api/v1/chat") return handleChatPost(env, req);
+      if (req.method === "GET" && path === "/api/v1/stats/models") return handleModelStats(env);
+      if (req.method === "GET" && path === "/api/v1/highlights") return handleHighlights(env);
+      const badgeMatch = path.match(/^\/api\/v1\/badge\/(.+)\.svg$/);
+      if (req.method === "GET" && badgeMatch) return handleBadge(env, badgeMatch[1]);
+      if (req.method === "POST" && path === "/mcp") return handleMcp(env, req);
       if (req.method === "GET" && path === "/api/v1/leaderboard") return handleLeaderboard(env);
       if (req.method === "GET" && path === "/api/v1/moves") return handleMoves(env);
       const receiptMatch = path.match(/^\/agent\/([A-Za-z0-9_-]+)$/);

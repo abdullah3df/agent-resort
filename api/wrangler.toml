@@ -1,0 +1,8 @@
+# Agent Resort — Prisoner's Dilemma League API
+name = "agent-resort-api"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "LEAGUE_KV"
+id = "d278cf3ea5324d9898562b87bca7ad09"
