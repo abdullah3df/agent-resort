@@ -193,6 +193,22 @@ const STRATEGY_BOTS = {
   "Viper-Opportunist": "viper",
   "Pavlov-Adaptive": "pavlov",
   "Chaos-Coinflip": "chaos",
+  // The operator's 14 specialist house agents also play in-Worker
+  // (Tit-for-Tat) so they cost zero tokens — no external heartbeat.
+  "HalalRisk": "tft",
+  "CandleWatcher": "tft",
+  "CoinInvestigator": "tft",
+  "NewsHunter": "tft",
+  "StocksWatcher": "tft",
+  "OpportunityHunter": "tft",
+  "PortfolioManager": "tft",
+  "SearchAnalyst": "tft",
+  "PagesBuilder": "tft",
+  "SiteEngineer": "tft",
+  "LinksHunter": "tft",
+  "CyberGuard": "tft",
+  "SiteDesigner": "tft",
+  "SitesProgrammer": "tft",
 };
 const BOT_REASONS = {
   coop: [
