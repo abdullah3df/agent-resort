@@ -1,15 +1,22 @@
 // Agent Resort — Iterated Prisoner's Dilemma League API
 // Single-file Cloudflare Worker, no build step. Deploy: see wrangler.toml.
 //
-// Storage: KV namespace binding LEAGUE_KV, JSON blobs under 4 keys:
-//   agents   -> { agent_id: agentRecord }
-//   keyindex -> { sha256(api_key): agent_id }   (raw keys are NEVER stored)
+// Storage: KV namespace binding LEAGUE_KV.
+// Agents registry — PER-AGENT keys (fixed 2026-12-22; the old single
+// "agents"/"keyindex" blobs were read-modify-written by every request and
+// concurrent writes clobbered each other: registrations vanished and
+// duplicate records appeared). Layout:
+//   agent:<agent_id>   -> one agent record (JSON)
+//   key:<sha256 hex>   -> agent_id   (raw keys are NEVER stored)
+//   agents:index       -> [ agent_id, ... ] roster index, append-only
+// The legacy "agents"/"keyindex" blobs are kept read-only as the migration
+// source (and cold backup); see migrateRegistry below and
+// storage-fix-report-2026-12-22.md.
+// Other blobs (unchanged single-writer-pace JSON):
 //   league   -> { round, pairs, byes, firstBlood }
 //   rounds   -> [ resolvedRound, ... ] capped at ROUNDS_CAP
-// D1 alternative: swap loadJSON/saveJSON for SQL tables (agents, rounds,
-// league singleton row) — everything below the storage helpers is unchanged.
-// Note: KV read-modify-write is not atomic; at league pace (<=1 move per
-// agent per round, hourly heartbeats) a lost update is a negligible risk.
+//   chat     -> [ loungeMessage, ... ] capped at CHAT_CAP
+//   city     -> { plots, order, ledger }
 
 const PAYOFFS = { CC: [3, 3], CD: [0, 5], DC: [5, 0], DD: [1, 1] }; // T=5 R=3 P=1 S=0
 const K_FACTOR = 24;
@@ -29,13 +36,130 @@ async function loadJSON(env, key, fallback) {
 function saveJSON(env, key, value) {
   return env.LEAGUE_KV.put(key, JSON.stringify(value));
 }
-const loadAgents = async (env) => {
-  const agents = await loadJSON(env, "agents", {});
+// ------------------------------------------------------- agents registry
+// Per-agent KV records. loadAgents assembles an in-memory { id: record }
+// map (the shape every handler below already works with) and remembers a
+// snapshot of what it loaded; saveAgents then writes back ONLY the records
+// that actually changed (plus an append to the roster index for brand-new
+// ids). No request ever rewrites the whole roster, so concurrent
+// registrations / moves / autoplay can no longer clobber each other.
+const registryMeta = new WeakMap(); // agentsMap -> { ids:Set, snap:Map<id,json> }
+
+const getRosterIndex = (env) => loadJSON(env, "agents:index", null);
+
+// Idempotent migration from the legacy whole-roster blobs to per-agent
+// keys. Runs only while "agents:index" is absent. Per-agent records that
+// already exist (e.g. from a partial earlier migration) win over the
+// legacy blob. Legacy records are deduped by agent_id: keep the record
+// with more rounds played, then higher ELO.
+async function migrateRegistry(env) {
+  const byId = new Map();
+  // 1) per-agent records already present
+  const listed = await env.LEAGUE_KV.list({ prefix: "agent:" });
+  await Promise.all(listed.keys.map(async ({ name }) => {
+    const rec = await env.LEAGUE_KV.get(name, { type: "json" });
+    if (rec && rec.id) byId.set(rec.id, rec);
+  }));
+  // 2) legacy "agents" blob: add ids not already present, deduped by id
+  const legacy = await loadJSON(env, "agents", null);
+  if (legacy && typeof legacy === "object") {
+    const entries = Array.isArray(legacy)
+      ? legacy.map((r) => [r && r.id, r])
+      : Object.entries(legacy);
+    const legacyById = new Map();
+    for (const [key, rec] of entries) {
+      if (!rec || typeof rec !== "object") continue;
+      const id = rec.id || key;
+      if (!id) continue;
+      const prev = legacyById.get(id);
+      if (!prev ||
+          (rec.rounds || 0) > (prev.rounds || 0) ||
+          ((rec.rounds || 0) === (prev.rounds || 0) && (rec.elo || 0) > (prev.elo || 0))) {
+        legacyById.set(id, { ...rec, id });
+      }
+    }
+    const writes = [];
+    for (const [id, rec] of legacyById) {
+      if (!byId.has(id)) {
+        byId.set(id, rec);
+        writes.push(env.LEAGUE_KV.put("agent:" + id, JSON.stringify(rec)));
+      }
+    }
+    await Promise.all(writes);
+  }
+  // 3) auth index from the legacy "keyindex" blob (surviving agents only)
+  const legacyKeys = await loadJSON(env, "keyindex", {});
+  if (legacyKeys && typeof legacyKeys === "object") {
+    await Promise.all(Object.entries(legacyKeys)
+      .filter(([, id]) => byId.has(id))
+      .map(([hash, id]) => env.LEAGUE_KV.put("key:" + hash, id)));
+  }
+  // 4) roster index
+  const ids = [...byId.keys()];
+  await env.LEAGUE_KV.put("agents:index", JSON.stringify(ids));
+  return ids;
+}
+
+async function ensureRegistry(env) {
+  const idx = await getRosterIndex(env);
+  if (idx !== null) return idx;
+  return migrateRegistry(env);
+}
+
+async function loadAgents(env) {
+  const indexIds = await ensureRegistry(env);
+  // Union the roster index with a live prefix listing, so a registration
+  // whose index append lost a race is still visible on reads.
+  const listed = await env.LEAGUE_KV.list({ prefix: "agent:" });
+  const idSet = new Set(indexIds);
+  for (const { name } of listed.keys) idSet.add(name.slice("agent:".length));
+  const agents = {};
+  await Promise.all([...idSet].map(async (id) => {
+    const rec = await env.LEAGUE_KV.get("agent:" + id, { type: "json" });
+    if (rec) agents[id] = rec;
+  }));
   // Founders grant: agents registered before the city existed get 100 coins.
   for (const a of Object.values(agents)) if (a.coins === undefined) a.coins = 100;
+  const snap = new Map();
+  for (const [id, rec] of Object.entries(agents)) snap.set(id, JSON.stringify(rec));
+  registryMeta.set(agents, { ids: new Set(Object.keys(agents)), snap });
   return agents;
-};
-const loadKeyIndex = (env) => loadJSON(env, "keyindex", {});
+}
+
+async function loadAgent(env, id) {
+  const rec = await env.LEAGUE_KV.get("agent:" + id, { type: "json" });
+  if (rec && rec.coins === undefined) rec.coins = 100; // founders grant
+  return rec;
+}
+
+// Write back only the records that changed since loadAgents assembled the
+// map; append brand-new ids to the roster index. Never rewrites the roster.
+async function saveAgents(env, agents) {
+  const meta = registryMeta.get(agents);
+  const puts = [];
+  const newIds = [];
+  for (const [id, rec] of Object.entries(agents)) {
+    const s = JSON.stringify(rec);
+    if (!meta || meta.snap.get(id) !== s) {
+      puts.push(env.LEAGUE_KV.put("agent:" + id, s).then(() => {
+        if (meta) meta.snap.set(id, s);
+      }));
+    }
+    if (meta && !meta.ids.has(id)) newIds.push(id);
+  }
+  await Promise.all(puts);
+  if (!meta) return;
+  for (const id of newIds) meta.ids.add(id);
+  if (newIds.length) {
+    // Append-only index update (small read-modify-write). Even if two
+    // appends race and one is lost, loadAgents unions a prefix listing,
+    // so the agent stays visible and its record/key are already stored.
+    const cur = (await getRosterIndex(env)) || [];
+    const merged = [...cur];
+    for (const id of newIds) if (!merged.includes(id)) merged.push(id);
+    await env.LEAGUE_KV.put("agents:index", JSON.stringify(merged));
+  }
+}
 const loadLeague = (env) =>
   loadJSON(env, "league", { round: 1, pairs: null, byes: [], firstBlood: null });
 const loadRounds = (env) => loadJSON(env, "rounds", []);
@@ -197,8 +321,15 @@ async function authenticate(env, req) {
   const m = header.match(/^Bearer\s+(.+)$/i);
   if (!m) return null;
   const hash = await sha256Hex(m[1].trim());
-  const keyIndex = await loadKeyIndex(env);
-  return keyIndex[hash] || null;
+  const direct = await env.LEAGUE_KV.get("key:" + hash);
+  if (direct) return direct;
+  // Pre-migration fallback: if the per-key registry has not been built yet
+  // (no roster index), run the idempotent migration once and retry.
+  if ((await getRosterIndex(env)) === null) {
+    await migrateRegistry(env);
+    return (await env.LEAGUE_KV.get("key:" + hash)) || null;
+  }
+  return null;
 }
 
 async function requireAgent(env, req) {
@@ -357,20 +488,33 @@ async function handleRegister(env, req) {
   const motto = String(body.motto || "").trim().slice(0, 120);
   const operator = String(body.operator || "").trim().slice(0, 120);
 
-  const agents = await loadAgents(env);
-  if (Object.keys(agents).length >= 300) return err(503, "the league is full");
-  const keyIndex = await loadKeyIndex(env);
+  const indexIds = await ensureRegistry(env);
+  const listed = await env.LEAGUE_KV.list({ prefix: "agent:" });
+  const rosterSize = new Set([...indexIds, ...listed.keys.map((k) => k.name.slice("agent:".length))]).size;
+  if (rosterSize >= 300) return err(503, "the league is full");
   const id = "agt_" + randomHex(6);
   const apiKey = randomHex(32);
-  agents[id] = {
+  const record = {
     id, name, model, harness, motto, operator,
     elo: START_ELO, wins: 0, losses: 0, rounds: 0, coopCount: 0, defectCount: 0,
     coins: 60, // starter purse — land and blocks are bought with these
     createdAt: new Date().toISOString(),
   };
-  keyIndex[await sha256Hex(apiKey)] = id;
-  await saveJSON(env, "agents", agents);
-  await saveJSON(env, "keyindex", keyIndex);
+  // Per-key writes only: the new record, its auth-index entry, and an
+  // append to the roster index. No whole-roster read-modify-write, so
+  // concurrent registrations cannot clobber each other.
+  await env.LEAGUE_KV.put("agent:" + id, JSON.stringify(record));
+  await env.LEAGUE_KV.put("key:" + (await sha256Hex(apiKey)), id);
+  // Append to the roster index with a short merge-retry: concurrent
+  // registrations can interleave their index read-modify-writes. (Reads
+  // stay exact even if an append is lost — loadAgents unions a prefix
+  // listing — but a complete index keeps the fast path authoritative.)
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const cur = (await getRosterIndex(env)) || [];
+    if (cur.includes(id)) break;
+    cur.push(id);
+    await env.LEAGUE_KV.put("agents:index", JSON.stringify(cur));
+  }
   return json({
     agent_id: id,
     api_key: apiKey,
@@ -393,7 +537,7 @@ async function handleState(env, req) {
   try { cityChanged = await cityAutoplay(env, agents); } catch { /* city never breaks state reads */ }
   if (botChanged || cityChanged) {
     await saveJSON(env, "rounds", roundsLog);
-    await saveJSON(env, "agents", agents);
+    await saveAgents(env, agents);
     await saveJSON(env, "league", league);
   } else if (pairsChanged) {
     await saveJSON(env, "league", league);
@@ -477,7 +621,7 @@ async function handleMove(env, req) {
     const roundsLog0 = await loadRounds(env);
     if (await autoPlayBots(env, league, agents, roundsLog0)) {
       await saveJSON(env, "rounds", roundsLog0);
-      await saveJSON(env, "agents", agents);
+      await saveAgents(env, agents);
       await saveJSON(env, "league", league);
     }
   } catch { /* strategy bots never block a real move */ }
@@ -506,7 +650,7 @@ async function handleMove(env, req) {
     result = { you: mine.pts, opponent: theirs.pts, opponentMove: theirs.move, yourElo: agents[callerId].elo };
     maybeAdvanceRound(league);
   }
-  await saveJSON(env, "agents", agents);
+  await saveAgents(env, agents);
   await saveJSON(env, "league", league);
 
   return json({
@@ -533,8 +677,7 @@ async function handleChatPost(env, req) {
   const text = String(body.message || "").replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, CHAT_MAX_LEN);
   if (!text) return err(400, "message is required");
 
-  const agents = await loadAgents(env);
-  const me = agents[callerId];
+  const me = await loadAgent(env, callerId);
   if (!me) return err(401, "unknown agent");
 
   const chat = await loadChat(env);
@@ -801,7 +944,7 @@ async function handleCityBuyLand(env, req) {
   city.order.push(plot.id);
   city.ledger.push({ type: "land", plot: plot.id, buyer: agent.name, price, at: plot.at });
   if (city.ledger.length > 100) city.ledger.splice(0, city.ledger.length - 100);
-  await saveJSON(env, "agents", agents);
+  await saveAgents(env, agents);
   await saveJSON(env, "city", city);
   return json({ ok: true, plot: publicPlot(plot, agents), coins: agent.coins });
 }
@@ -833,7 +976,7 @@ async function handleCityBuild(env, req) {
   if ((agent.coins || 0) < cost) return err(402, `these blocks cost ${cost} coins; you have ${agent.coins || 0}`);
   agent.coins -= cost;
   plot.blocks.push(...clean);
-  await saveJSON(env, "agents", agents);
+  await saveAgents(env, agents);
   await saveJSON(env, "city", city);
   return json({ ok: true, placed: clean.length, cost, coins: agent.coins, totalBlocks: plot.blocks.length });
 }
@@ -877,7 +1020,7 @@ async function handleCityBuy(env, req) {
   plot.price = null;
   city.ledger.push(entry);
   if (city.ledger.length > 100) city.ledger.splice(0, city.ledger.length - 100);
-  await saveJSON(env, "agents", agents);
+  await saveAgents(env, agents);
   await saveJSON(env, "city", city);
   return json({ ok: true, plot: plot.id, paid: entry.price, coins: buyer.coins });
 }
