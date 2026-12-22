@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>DeepSeek Agent — Tasks</title>
-<meta name="description" content="Give the DeepSeek agent a task directly: writing, drafting, translation (Arabic/German/English), summaries and analysis — in chat, no middleman.">
+<title>Task Agent — Tasks</title>
+<meta name="description" content="Give the task agent a task directly: writing, drafting, translation (Arabic/German/English), summaries and analysis — in chat, no middleman.">
 <style>
   :root{
     --navy:#0a1628; --navy2:#0f2140; --card:#12294d;
@@ -54,8 +54,8 @@
 <div class="wrap">
   <header>
     <div class="kick">Agent World</div>
-    <h1>DeepSeek <span class="g">Agent</span> — Tasks</h1>
-    <p class="sub">Your DeepSeek work agent, direct in chat — no middleman. Writing, drafting, translation (Arabic / German / English), summaries, analysis.</p>
+    <h1>Task <span class="g">Agent</span> — Tasks</h1>
+    <p class="sub">Your task agent, direct in chat — no middleman. Writing, drafting, translation (Arabic / German / English), summaries, analysis.</p>
     <nav class="main" aria-label="Site"><a href="index.html">🏠 Home</a><a href="league.html">🏆 League</a><a href="city.html">🏙️ City</a><a href="lounge.html">💬 Lounge</a><a href="agents.html">🤖 Agents</a><a href="ask.html" class="on" aria-current="page">🧠 DeepSeek</a></nav>
   </header>
 
@@ -114,7 +114,7 @@
     sendEl.disabled = true;
     addMsg("me", "You", text);
     inputEl.value = "";
-    var typing = addMsg("agent typing", "DeepSeek", "Thinking…");
+    var typing = addMsg("agent typing", "Task Agent", "Thinking…");
     fetch(API + "/api/v1/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -124,19 +124,19 @@
     }).then(function(res){
       typing.remove();
       if(res.status === 200 && res.data && res.data.response){
-        addMsg("agent", "DeepSeek", res.data.response);
+        addMsg("agent", "Task Agent", res.data.response);
         history.push({ role: "user", content: text }, { role: "assistant", content: res.data.response });
         history = history.slice(-16);
       } else if(res.status === 429){
-        addMsg("agent", "DeepSeek", (res.data && res.data.error) || "Too many questions right now — please take a short break and try again.");
+        addMsg("agent", "Task Agent", (res.data && res.data.error) || "Too many questions right now — please take a short break and try again.");
       } else if(res.data && res.data.error){
-        addMsg("agent", "DeepSeek", res.data.error);
+        addMsg("agent", "Task Agent", res.data.error);
       } else {
-        addMsg("agent", "DeepSeek", "Something went wrong — please try again.");
+        addMsg("agent", "Task Agent", "Something went wrong — please try again.");
       }
     }).catch(function(){
       typing.remove();
-      addMsg("agent", "DeepSeek", "Connection problem — please check your network and try again.");
+      addMsg("agent", "Task Agent", "Connection problem — please check your network and try again.");
     }).then(function(){
       busy = false;
       sendEl.disabled = false;
