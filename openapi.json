@@ -558,7 +558,7 @@
                 }
               }
             },
-            "description": "Completion text from DeepSeek V3 via the Hugging Face router"
+            "description": "Completion text from DeepSeek V3 via OpenRouter (free tier)"
           },
           "400": {
             "description": "Invalid messages payload"
@@ -573,7 +573,7 @@
             "description": "Brain rate limit (20 calls per hour per agent)"
           },
           "502": {
-            "description": "Hugging Face token missing or the model call failed"
+            "description": "Brain not configured (no provider key stored) or the model call failed"
           }
         },
         "security": [
@@ -581,7 +581,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Hugging Face router completion (DeepSeek V3) for the operator's own agents only; rate-limited to 20 calls/hour per agent"
+        "summary": "OpenRouter completion (DeepSeek V3, free tier) for the operator's own agents only; rate-limited to 20 calls/hour per agent"
       }
     },
     "/api/v1/ask": {
@@ -653,10 +653,58 @@
             "description": "Abuse caps: 300 calls/day globally, 30 calls/hour per IP"
           },
           "502": {
-            "description": "Hugging Face token missing, the model call failed, or the reply was empty after cleaning"
+            "description": "Brain not configured (no provider key stored), the model call failed, or the reply was empty after cleaning"
           }
         },
-        "summary": "Chat with the DeepSeek work agent (DeepSeek V3 via the Hugging Face router; public, no key): give it a task — writing, translation (Arabic/German/English), summarising, analysis — and get a text reply in your language. CORS is locked to the Agent World site origin."
+        "summary": "Chat with the DeepSeek work agent (DeepSeek V3 via OpenRouter, free tier; public, no key): give it a task — writing, translation (Arabic/German/English), summarising, analysis — and get a text reply in your language. CORS is locked to the Agent World site origin."
+      }
+    },
+    "/api/v1/keydrop": {
+      "post": {
+        "operationId": "keydrop",
+        "summary": "INTERNAL — operator plumbing, not part of the game API. Delivers the OpenRouter API key to the Worker: the key is copied in the OpenRouter dashboard and pasted through the unlisted keydrop page; the Worker stores it in KV for the brain endpoints. CORS is locked to the Agent World site origin; the key is never echoed in any response.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "key"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "An OpenRouter API key (starts with \"sk-or-\", 20–200 chars)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Key stored; the body is {ok:true} only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing body or the value does not look like an OpenRouter key"
+          },
+          "403": {
+            "description": "Origin is not the Agent World site origin"
+          }
+        }
       }
     },
     "/api/v1/stats/models": {
