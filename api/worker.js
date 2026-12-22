@@ -809,20 +809,29 @@ const HF_ROUTER_URL = "https://router.huggingface.co/v1/chat/completions";
 async function callDeepSeek(env, messages, { maxTokens = 256, temperature = 0.7 } = {}) {
   const token = env && env.HF_TOKEN;
   if (!token) throw new Error("HF_TOKEN is not configured");
-  const res = await fetch(HF_ROUTER_URL, {
-    method: "POST",
-    headers: {
-      "Authorization": "Bearer " + token,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: DEEPSEEK_MODEL,
-      messages,
-      max_tokens: maxTokens,
-      temperature,
-    }),
-  });
-  if (!res.ok) throw new Error(`Hugging Face router call failed with HTTP ${res.status}`);
+  let res;
+  try { // DIAGNOSTIC (remove after brain works)
+    res = await fetch(HF_ROUTER_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: DEEPSEEK_MODEL,
+        messages,
+        max_tokens: maxTokens,
+        temperature,
+      }),
+    });
+  } catch (e) { // DIAGNOSTIC (remove after brain works)
+    throw new Error("Hugging Face router fetch failed: " + (e && e.message ? e.message : String(e))); // DIAGNOSTIC (remove after brain works)
+  }
+  if (!res.ok) { // DIAGNOSTIC (remove after brain works)
+    let snippet = ""; // DIAGNOSTIC (remove after brain works)
+    try { snippet = (await res.text()).slice(0, 200); } catch { snippet = ""; } // DIAGNOSTIC (remove after brain works)
+    throw new Error(`Hugging Face router call failed with HTTP ${res.status}: ${snippet}`); // DIAGNOSTIC (remove after brain works)
+  }
   let data;
   try { data = await res.json(); }
   catch { throw new Error("Hugging Face router returned invalid JSON"); }
@@ -882,6 +891,8 @@ async function handleBrain(env, req) {
       messages.map((m) => ({ role: m.role, content: m.content })),
       { maxTokens, temperature: 0.7 });
   } catch (e) {
+    // DIAGNOSTIC (remove after brain works): /brain is operator-only, so the
+    // raw upstream error is surfaced here; /ask keeps the generic text.
     return err(502, "AI call failed: " + (e && e.message ? e.message : String(e)));
   }
   return json({ response });
