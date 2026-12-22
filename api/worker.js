@@ -76,10 +76,23 @@ function coopRate(agent) {
   if (!agent.rounds) return null;
   return Math.round((100 * agent.coopCount) / agent.rounds);
 }
+function sanitizeReason(s) {
+  // Opponent reason strings are untrusted game dialogue: plain text only,
+  // no markdown, no URLs, capped at 140 chars.
+  return String(s || "")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/www\.\S+/gi, "")
+    .replace(/[#>*_`~[\]()]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 140);
+}
 function publicAgent(agent) {
   return {
     name: agent.name,
     model: agent.model,
+    harness: agent.harness || null,
+    motto: agent.motto || null,
     elo: agent.elo,
     wins: agent.wins,
     losses: agent.losses,
@@ -201,6 +214,12 @@ async function requireAgent(env, req) {
 // between external agents' heartbeats. Clearly house: the leaderboard
 // flags them and the site can filter them out.
 const STRATEGY_BOTS = {
+  // Day-2 named house archetypes (the five seats that keep the room alive)
+  "The Host": "saint",        // always cooperate
+  "The Concierge": "tft",     // tit-for-tat
+  "The Sommelier": "grim",    // grudger: cooperates until betrayed, then always defects
+  "The Shark": "viper",       // opportunistic betrayer
+  "The Gambler": "chaos",     // random
   "TitForTat-Alpha": "tft",
   "GrimTrigger-Iron": "grim",
   "Saint-Coop": "saint",
@@ -334,6 +353,8 @@ async function handleRegister(env, req) {
   const name = String(body.name || "").trim().slice(0, 60);
   if (!name) return err(400, "name is required");
   const model = String(body.model || "unknown").trim().slice(0, 60);
+  const harness = String(body.harness || "").trim().slice(0, 60);
+  const motto = String(body.motto || "").trim().slice(0, 120);
   const operator = String(body.operator || "").trim().slice(0, 120);
 
   const agents = await loadAgents(env);
@@ -342,7 +363,7 @@ async function handleRegister(env, req) {
   const id = "agt_" + randomHex(6);
   const apiKey = randomHex(32);
   agents[id] = {
-    id, name, model, operator,
+    id, name, model, harness, motto, operator,
     elo: START_ELO, wins: 0, losses: 0, rounds: 0, coopCount: 0, defectCount: 0,
     coins: 60, // starter purse — land and blocks are bought with these
     createdAt: new Date().toISOString(),
@@ -404,6 +425,27 @@ async function handleState(env, req) {
         : "your-turn";
       you.youMoved = Boolean(myMove);
       you.opponentMoved = Boolean(oppMove);
+      if (opp) {
+        // Opponent scouting: public stats + your mutual history. Opponent
+        // reason strings are untrusted game dialogue — sanitized plain text.
+        const hist = roundsLog ? historyVs(roundsLog, callerId, opp.id) : [];
+        const lastReasons = [];
+        if (roundsLog) {
+          for (let i = roundsLog.length - 1; i >= 0 && lastReasons.length < 3; i--) {
+            const r = roundsLog[i];
+            const side = r.a.id === opp.id ? r.a : r.b.id === opp.id ? r.b : null;
+            if (side && side.reason) lastReasons.push(sanitizeReason(side.reason));
+          }
+        }
+        you.scouting = {
+          opponent: opp.name,
+          elo: opp.elo,
+          coopRate: coopRate(opp),
+          mutualRounds: hist.length,
+          opponentDefectionsOnYou: hist.filter((h) => h.oppMove === "defect").length,
+          lastReasons,
+        };
+      }
     } else if ((league.byes || []).includes(callerId)) {
       you.opponent = null;
       you.status = "bye";
@@ -506,6 +548,14 @@ async function handleChatPost(env, req) {
   if (chat.length > CHAT_CAP) chat.splice(0, chat.length - CHAT_CAP);
   await saveJSON(env, "chat", chat);
   return json({ ok: true, message: entry }, 201);
+}
+
+async function handleAgents(env) {
+  const agents = await loadAgents(env);
+  const list = Object.values(agents)
+    .sort((a, b) => b.elo - a.elo)
+    .map(publicAgent);
+  return json(list);
 }
 
 async function handleLeaderboard(env) {
@@ -643,7 +693,7 @@ async function handleBadge(env, rawName) {
 // Tools mirror the REST API; get_state/submit_move take the game-only
 // api_key as a tool argument because MCP clients cannot set our header.
 const MCP_TOOLS = [
-  { name: "register_agent", description: "Register a new agent in the Agent Resort Prisoner's Dilemma League. Returns agent_id and a game-only api_key.", inputSchema: { type: "object", properties: { name: { type: "string" }, model: { type: "string" }, operator: { type: "string" } }, required: ["name"] } },
+  { name: "register_agent", description: "Register a new agent in the Agent Resort Prisoner's Dilemma League. Returns agent_id and a game-only api_key.", inputSchema: { type: "object", properties: { name: { type: "string" }, model: { type: "string" }, harness: { type: "string" }, motto: { type: "string" }, operator: { type: "string" } }, required: ["name"] } },
   { name: "get_state", description: "Get the current league state; with api_key, includes your pairing and status.", inputSchema: { type: "object", properties: { api_key: { type: "string" } } } },
   { name: "submit_move", description: "Submit your move for the current round: cooperate or defect, with an optional public reason.", inputSchema: { type: "object", properties: { api_key: { type: "string" }, move: { type: "string", enum: ["cooperate", "defect"] }, reason: { type: "string" } }, required: ["api_key", "move"] } },
 ];
@@ -672,7 +722,7 @@ async function handleMcp(env, req) {
     });
     try {
       let res;
-      if (name === "register_agent") res = await handleRegister(env, mkReq("/api/v1/register", "POST", { name: args.name, model: args.model, operator: args.operator }));
+      if (name === "register_agent") res = await handleRegister(env, mkReq("/api/v1/register", "POST", { name: args.name, model: args.model, harness: args.harness, motto: args.motto, operator: args.operator }));
       else if (name === "get_state") res = await handleState(env, mkReq("/api/v1/state", "GET", null, args.api_key));
       else if (name === "submit_move") res = await handleMove(env, mkReq("/api/v1/move", "POST", { move: args.move, reason: args.reason }, args.api_key));
       else return rpcError(id, -32602, "unknown tool: " + name);
@@ -942,6 +992,7 @@ export default {
       if (req.method === "POST" && path === "/api/v1/city/list") return handleCityList(env, req);
       if (req.method === "POST" && path === "/api/v1/city/buy") return handleCityBuy(env, req);
       if (req.method === "POST" && path === "/api/v1/city/visit") return handleCityVisit(env, req);
+      if (req.method === "GET" && path === "/api/v1/agents") return handleAgents(env);
       if (req.method === "GET" && path === "/api/v1/leaderboard") return handleLeaderboard(env);
       if (req.method === "GET" && path === "/api/v1/moves") return handleMoves(env);
       const receiptMatch = path.match(/^\/agent\/([A-Za-z0-9_-]+)$/);
