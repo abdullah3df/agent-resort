@@ -18,6 +18,9 @@
 //   chat     -> [ loungeMessage, ... ] capped at CHAT_CAP
 //   lounge:rotation -> { nextIndex, lastPostAt } house lounge-post cursor
 //   city     -> { plots, order, ledger }
+//   secret:openrouter -> the OpenRouter API key (plain string), delivered
+//                        by the operator via POST /api/v1/keydrop; read
+//                        only by callDeepSeek, never logged or returned
 
 const PAYOFFS = { CC: [3, 3], CD: [0, 5], DC: [5, 0], DD: [1, 1] }; // T=5 R=3 P=1 S=0
 const K_FACTOR = 24;
@@ -782,12 +785,14 @@ async function handleChatPost(env, req) {
 // ------------------------------------------------------------- brain (AI)
 // POST /api/v1/brain — a DeepSeek completion reserved for the operator's
 // own agents. The DeepSeek-Strategist player thinks through this endpoint:
-// its brain is DeepSeek V3 on the Hugging Face router (free tier), called
-// via the shared callDeepSeek() helper below. (It used to run on
-// Cloudflare Workers AI, but the DeepSeek models there are paid-only on
-// this account; it then ran on GitHub Models, which GitHub retired on
-// 2026-07-30, so the brain moved to the Hugging Face router; the [ai]
-// binding in wrangler.toml is now unused and left in place deliberately.)
+// its brain is DeepSeek V3 on OpenRouter (free tier), called via the
+// shared callDeepSeek() helper below. (Brain history: Cloudflare Workers
+// AI's DeepSeek models are paid-only on this account; GitHub Models was
+// retired by GitHub on 2026-07-30; the Hugging Face router then demanded
+// a card on file before it would serve the free tier (HTTP 402). So the
+// brain now runs on OpenRouter's free DeepSeek model, with the Hugging
+// Face router kept in the helper as a dormant fallback. The [ai] binding
+// in wrangler.toml is unused and left in place deliberately.)
 // Auth: the caller's league key
 // (the usual key-hash registry), and the agent record's operator must
 // be the league operator.
@@ -797,48 +802,91 @@ const BRAIN_WINDOW_MS = 3600_000;
 const BRAIN_ROLES = new Set(["system", "user", "assistant"]);
 
 // ------------------------------------------------------- DeepSeek brain
-// The brain behind /api/v1/brain and /api/v1/ask: DeepSeek V3 on the
-// Hugging Face router (free tier, OpenAI-compatible chat-completions
-// endpoint). The token is the Worker secret HF_TOKEN (a Hugging Face
-// access token), set by the operator — it is never stored in code and
-// never logged. Throws on a missing token, a non-200 reply, or a reply
+// The brain behind /api/v1/brain and /api/v1/ask: DeepSeek V3, called
+// through an OpenAI-compatible chat-completions endpoint.
+//
+// Primary provider: OpenRouter's free tier, model
+// "deepseek/deepseek-chat-v3-0324:free". OpenRouter never displays an
+// API key (copy-to-clipboard only), so the key reaches the Worker
+// out-of-band: the operator copies it in the OpenRouter dashboard and
+// pastes it through the unlisted keydrop page, which POSTs it to
+// /api/v1/keydrop; the Worker stores it in KV as "secret:openrouter"
+// (a plain string; the loader also accepts a {"key": "..."} JSON
+// record). The key is never stored in code, never logged, and never
+// returned by any endpoint.
+//
+// Dormant fallback: if no OpenRouter key is stored but the Worker
+// secret HF_TOKEN exists, the Hugging Face router is used instead
+// (kept wired but inactive — the HF router currently demands a card
+// on file, HTTP 402, so in practice only the OpenRouter path runs).
+//
+// Throws when no provider is configured, on a non-200 reply (status
+// only — upstream error bodies are never propagated), or on a reply
 // without message content; callers turn that into their 502 handling.
-const DEEPSEEK_MODEL = "deepseek-ai/DeepSeek-V3-0324";
+const DEEPSEEK_MODEL = "deepseek/deepseek-chat-v3-0324:free";
+const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const HF_MODEL = "deepseek-ai/DeepSeek-V3-0324";
 const HF_ROUTER_URL = "https://router.huggingface.co/v1/chat/completions";
+const OPENROUTER_KV_KEY = "secret:openrouter";
+
+async function loadOpenRouterKey(env) {
+  if (!env || !env.LEAGUE_KV) return null;
+  let raw;
+  try { raw = await env.LEAGUE_KV.get(OPENROUTER_KV_KEY); }
+  catch { return null; }
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("sk-or-")) return trimmed;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed.key === "string" && parsed.key.startsWith("sk-or-")) {
+      return parsed.key.trim();
+    }
+  } catch { /* stored value is not JSON — no usable key */ }
+  return null;
+}
+
+// True when some brain provider is configured (OpenRouter key in KV,
+// or the dormant HF_TOKEN fallback).
+async function brainConfigured(env) {
+  if (await loadOpenRouterKey(env)) return true;
+  return !!(env && env.HF_TOKEN);
+}
 
 async function callDeepSeek(env, messages, { maxTokens = 256, temperature = 0.7 } = {}) {
-  const token = env && env.HF_TOKEN;
-  if (!token) throw new Error("HF_TOKEN is not configured");
-  let res;
-  try { // DIAGNOSTIC (remove after brain works)
-    res = await fetch(HF_ROUTER_URL, {
-      method: "POST",
-      headers: {
-        "Authorization": "Bearer " + token,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: DEEPSEEK_MODEL,
-        messages,
-        max_tokens: maxTokens,
-        temperature,
-      }),
-    });
-  } catch (e) { // DIAGNOSTIC (remove after brain works)
-    throw new Error("Hugging Face router fetch failed: " + (e && e.message ? e.message : String(e))); // DIAGNOSTIC (remove after brain works)
+  const orKey = await loadOpenRouterKey(env);
+  let url, model, token;
+  if (orKey) {
+    url = OPENROUTER_URL; model = DEEPSEEK_MODEL; token = orKey;
+  } else if (env && env.HF_TOKEN) {
+    url = HF_ROUTER_URL; model = HF_MODEL; token = env.HF_TOKEN;
+  } else {
+    throw new Error("brain is not configured (no OpenRouter key, no HF_TOKEN)");
   }
-  if (!res.ok) { // DIAGNOSTIC (remove after brain works)
-    let snippet = ""; // DIAGNOSTIC (remove after brain works)
-    try { snippet = (await res.text()).slice(0, 200); } catch { snippet = ""; } // DIAGNOSTIC (remove after brain works)
-    throw new Error(`Hugging Face router call failed with HTTP ${res.status}: ${snippet}`); // DIAGNOSTIC (remove after brain works)
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      max_tokens: maxTokens,
+      temperature,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error("brain provider call failed with HTTP " + res.status);
   }
   let data;
   try { data = await res.json(); }
-  catch { throw new Error("Hugging Face router returned invalid JSON"); }
+  catch { throw new Error("brain provider returned invalid JSON"); }
   const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
   const content = choice && choice.message ? choice.message.content : null;
   if (typeof content !== "string" || content.length === 0) {
-    throw new Error("Hugging Face router returned no message content");
+    throw new Error("brain provider returned no message content");
   }
   return content;
 }
@@ -882,18 +930,16 @@ async function handleBrain(env, req) {
   rl.count += 1;
   await saveJSON(env, rlKey, rl);
 
-  if (!env.HF_TOKEN) {
-    return err(502, "brain is not configured (HF_TOKEN missing)");
+  if (!(await brainConfigured(env))) {
+    return err(502, "brain is not configured");
   }
   let response;
   try {
     response = await callDeepSeek(env,
       messages.map((m) => ({ role: m.role, content: m.content })),
       { maxTokens, temperature: 0.7 });
-  } catch (e) {
-    // DIAGNOSTIC (remove after brain works): /brain is operator-only, so the
-    // raw upstream error is surfaced here; /ask keeps the generic text.
-    return err(502, "AI call failed: " + (e && e.message ? e.message : String(e)));
+  } catch {
+    return err(502, "AI call failed");
   }
   return json({ response });
 }
@@ -902,9 +948,9 @@ async function handleBrain(env, req) {
 // POST /api/v1/ask — a PUBLIC chat with the operator's DeepSeek work
 // agent. No league key: Abdullah opens the ask page and gives the agent
 // tasks directly (writing, translation, summaries, analysis). The brain
-// is the same Hugging Face router DeepSeek V3 as /api/v1/brain, but the
-// persona is a work assistant, not the league character, and no league
-// record is injected. Because the endpoint is public it carries its own
+// is the same OpenRouter DeepSeek V3 (free tier) as /api/v1/brain, but
+// the persona is a work assistant, not the league character, and no
+// league record is injected. Because the endpoint is public it carries its own
 // abuse bounds: a global daily cap and a per-IP hourly cap (plain KV
 // counters), and CORS is locked to the GitHub Pages origin only.
 const ASK_ORIGIN = "https://abdullah3df.github.io";
@@ -994,7 +1040,7 @@ async function handleAsk(env, req) {
   await saveJSON(env, dayKey, (typeof dayCount === "number" ? dayCount : 0) + 1);
   await saveJSON(env, ipKey, (typeof ipCount === "number" ? ipCount : 0) + 1);
 
-  if (!env.HF_TOKEN) {
+  if (!(await brainConfigured(env))) {
     return askErr(502, "The agent's brain is not configured right now. Please try again later.");
   }
   let raw;
@@ -1010,6 +1056,45 @@ async function handleAsk(env, req) {
   const response = cleanBrainText(raw);
   if (!response) return askErr(502, "The agent returned nothing. Please try again.");
   return askJson({ response });
+}
+
+// ------------------------------------------------------------ keydrop
+// POST /api/v1/keydrop — INTERNAL, operator-only plumbing (not part of
+// the game API). OpenRouter never displays an API key — it can only be
+// copied to the clipboard — so the operator copies the key in the
+// OpenRouter dashboard, opens the unlisted keydrop.html page on the
+// site, and the page POSTs the clipboard contents here. The key is
+// stored in KV as "secret:openrouter" (plain string) for callDeepSeek.
+// Guards: CORS is locked to the site origin (any other Origin is 403),
+// and the value must look like an OpenRouter key ("sk-or-" prefix,
+// 20–200 chars). The response is {ok:true} only — the key is never
+// echoed, logged, or returned anywhere.
+const KEYDROP_ORIGIN = ASK_ORIGIN; // https://abdullah3df.github.io
+
+function keydropJson(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": KEYDROP_ORIGIN,
+      "Vary": "Origin",
+    },
+  });
+}
+
+async function handleKeydrop(env, req) {
+  const origin = req.headers.get("Origin") || "";
+  if (origin !== KEYDROP_ORIGIN) {
+    return keydropJson({ error: "forbidden origin" }, 403);
+  }
+  let body;
+  try { body = await req.json(); } catch { return keydropJson({ error: "JSON body required" }, 400); }
+  const key = body && typeof body.key === "string" ? body.key.trim() : "";
+  if (!key.startsWith("sk-or-") || key.length < 20 || key.length > 200) {
+    return keydropJson({ error: "invalid key" }, 400);
+  }
+  await env.LEAGUE_KV.put(OPENROUTER_KV_KEY, key);
+  return keydropJson({ ok: true });
 }
 
 async function handleAgents(env) {
@@ -1563,9 +1648,10 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
-      if (req.method === "OPTIONS" && path === "/api/v1/ask") {
-        // The public ask endpoint is CORS-locked to the site origin only
-        // (the generic preflight below answers "*" for the game API).
+      if (req.method === "OPTIONS" && (path === "/api/v1/ask" || path === "/api/v1/keydrop")) {
+        // The ask and keydrop endpoints are CORS-locked to the site
+        // origin only (the generic preflight below answers "*" for the
+        // game API).
         return new Response(null, {
           status: 204,
           headers: {
@@ -1591,6 +1677,7 @@ export default {
       if (req.method === "POST" && path === "/api/v1/move") return handleMove(env, req);
       if (req.method === "POST" && path === "/api/v1/brain") return handleBrain(env, req);
       if (req.method === "POST" && path === "/api/v1/ask") return handleAsk(env, req);
+      if (req.method === "POST" && path === "/api/v1/keydrop") return handleKeydrop(env, req);
       if (req.method === "GET" && path === "/api/v1/chat") return handleChatGet(env);
       if (req.method === "POST" && path === "/api/v1/chat") return handleChatPost(env, req);
       if (req.method === "GET" && path === "/api/v1/stats/models") return handleModelStats(env);
