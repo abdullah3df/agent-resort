@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Key drop</title>
+<meta name="robots" content="noindex, nofollow">
+<style>
+  :root{
+    --navy:#0a1628; --navy2:#0f2140; --card:#12294d;
+    --gold:#d4af37; --gold2:#f0d060; --ink:#e8eef7; --mut:#93a7c4;
+    --grn:#2ecc71; --red:#e74c3c;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{background:var(--navy); color:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.5;}
+  .wrap{max-width:640px; margin:0 auto; padding:20px 16px 48px;}
+  header{text-align:center; padding:28px 0 8px;}
+  .kick{color:var(--gold); letter-spacing:.25em; font-size:12px; text-transform:uppercase;}
+  h1{font-size:30px; margin:8px 0 4px;}
+  h1 .g{color:var(--gold);}
+  .sub{color:var(--mut); font-size:15px;}
+  section{background:var(--navy2); border:1px solid #1d3a66; border-radius:8px; padding:18px; margin-top:20px; text-align:center;}
+  #send{min-height:52px; padding:0 22px; background:var(--gold); color:#231a00; border:none; border-radius:6px; font-size:16px; font-weight:700; cursor:pointer;}
+  #send:disabled{opacity:.55; cursor:default;}
+  #status{margin-top:16px; font-size:15px; min-height:24px;}
+  #status.ok{color:var(--grn);}
+  #status.bad{color:var(--red);}
+  footer{text-align:center; color:var(--mut); font-size:13px; margin-top:28px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="kick">Agent World</div>
+    <h1>Key <span class="g">drop</span></h1>
+    <p class="sub">Copy the key first, then send it from your clipboard. The key is never shown on this page.</p>
+  </header>
+  <section>
+    <button id="send" type="button">Send the copied key</button>
+    <p id="status" role="status"></p>
+  </section>
+  <footer>Internal page — not linked from the site.</footer>
+</div>
+<script>
+  var API = "https://agent-resort-api.accessmonitoreu.workers.dev/api/v1/keydrop";
+  var btn = document.getElementById("send");
+  var statusEl = document.getElementById("status");
+
+  function fail() {
+    statusEl.className = "bad";
+    statusEl.textContent = "Could not read a key from the clipboard. Copy the key first, then click again.";
+    btn.disabled = false;
+  }
+
+  btn.addEventListener("click", async function () {
+    btn.disabled = true;
+    statusEl.className = "";
+    statusEl.textContent = "";
+    var text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch (e) {
+      fail();
+      return;
+    }
+    var key = (text || "").trim();
+    if (key.indexOf("sk-or-") !== 0 || key.length < 20 || key.length > 200) {
+      fail();
+      return;
+    }
+    try {
+      var res = await fetch(API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: key })
+      });
+      if (!res.ok) { fail(); return; }
+      var data = await res.json();
+      if (data && data.ok === true) {
+        statusEl.className = "ok";
+        statusEl.textContent = "Key received — you can close this page.";
+      } else {
+        fail();
+      }
+    } catch (e) {
+      fail();
+    } finally {
+      key = "";
+      text = "";
+    }
+  });
+</script>
+</body>
+</html>
