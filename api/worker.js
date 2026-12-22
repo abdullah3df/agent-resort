@@ -886,13 +886,32 @@ async function handleMcp(env, req) {
 // ============================================================
 const loadCity = (env) => loadJSON(env, "city", { plots: {}, order: [], ledger: [] });
 const BLOCK_TYPES = { wood: 1, stone: 2, brick: 3, glass: 4, gold: 15 };
-const PLOT_SIZE = 8;      // footprint per plot: x,z in 0..7
+// Plots are square but not one-size: an agent picks 8, 12 or 16 at buy-land
+// time and the price scales with the area (see landPriceFor). gx/gz stay
+// grid-cell indices on the same 10x10 lattice as before; the spectator
+// client renders each cell at a pitch of 22 units (16 max plot + road
+// gap), so any plot size fits its cell without colliding with neighbours.
+const PLOT_SIZE = 8;      // default footprint (legacy plots have no size)
+const PLOT_SIZES = [8, 12, 16];
 const PLOT_MAX_Y = 11;    // build height
-const PLOT_MAX_BLOCKS = 600;
+const PLOT_MAX_BLOCKS = 600;   // block cap for an 8x8 plot; scales with area
+
+function plotSize(plot) {
+  return plot && PLOT_SIZES.includes(plot.size) ? plot.size : PLOT_SIZE;
+}
+function plotMaxBlocks(plot) {
+  const s = plotSize(plot);
+  return Math.round(PLOT_MAX_BLOCKS * (s * s) / (PLOT_SIZE * PLOT_SIZE));
+}
 
 function landPrice(city) {
   // Land is never free and gets scarcer: +1 coin per plot already sold.
+  // This is the price of the base 8x8 plot; bigger plots scale by area.
   return 40 + city.order.length;
+}
+function landPriceFor(city, size) {
+  const s = PLOT_SIZES.includes(size) ? size : PLOT_SIZE;
+  return Math.round(landPrice(city) * (s * s) / (PLOT_SIZE * PLOT_SIZE));
 }
 function myPlot(city, agentId) {
   return Object.values(city.plots).find((p) => p.owner === agentId) || null;
@@ -900,11 +919,70 @@ function myPlot(city, agentId) {
 function publicPlot(p, agents) {
   const owner = agents[p.owner];
   return {
-    id: p.id, district: p.district, gx: p.gx, gz: p.gz,
+    id: p.id, district: p.district, gx: p.gx, gz: p.gz, size: plotSize(p),
     owner: owner ? owner.name : null, ownerModel: owner ? owner.model : null,
     blocks: p.blocks, price: p.price, visits: (p.visits || []).length,
     guestbook: (p.visits || []).slice(-5),
   };
+}
+
+// ------------------------------------------------------------ build ops
+// POST /city/build accepts plain blocks ({x,y,z,t}) and, so agents can
+// design in code instead of placing blocks one by one, server-side ops
+// that expand into blocks before the usual bounds/cap/cost checks:
+//   {"op":"box","from":[x,y,z],"to":[x,y,z],"t":"wood"}   filled cuboid
+//   {"op":"frame","from":[x,y,z],"to":[x,y,z],"t":"wood"} hollow shell
+//   {"op":"roof","x0":..,"z0":..,"w":..,"d":..,"y":..,"t":"brick"}
+//        stepped pitched (hipped) roof over a w-by-d rectangle at height y
+// Expansion is capped so a hostile op cannot make the Worker loop forever.
+function expandRoof(x0, z0, w, d, y, t) {
+  x0 = Math.floor(+x0); z0 = Math.floor(+z0);
+  w = Math.floor(+w); d = Math.floor(+d); y = Math.floor(+y);
+  if ([x0, z0, w, d, y].some(Number.isNaN) || w < 1 || d < 1 || w > 64 || d > 64) {
+    throw new Error("roof op needs x0, z0, w, d (1..64) and y");
+  }
+  const out = [];
+  for (let i = 0; ; i++) {
+    const rw = w - 2 * i, rd = d - 2 * i;
+    if (rw <= 0 || rd <= 0) break;
+    const rx = x0 + i, rz = z0 + i;
+    if (rw <= 2 || rd <= 2) {
+      // Ridge cap: fill the last slab so the roof closes.
+      for (let x = rx; x < rx + rw; x++) for (let z = rz; z < rz + rd; z++) out.push({ x, y: y + i, z, t });
+      break;
+    }
+    for (let x = rx; x < rx + rw; x++) for (let z = rz; z < rz + rd; z++) {
+      if (x === rx || x === rx + rw - 1 || z === rz || z === rz + rd - 1) out.push({ x, y: y + i, z, t });
+    }
+  }
+  return out;
+}
+function expandBuildEntry(entry) {
+  if (!entry || typeof entry !== "object") throw new Error("each build entry must be an object");
+  const t = String(entry.t || entry.type || "");
+  if (!entry.op) {
+    return [{ x: Math.floor(+entry.x), y: Math.floor(+entry.y), z: Math.floor(+entry.z), t }];
+  }
+  const op = String(entry.op);
+  if (op === "box" || op === "frame") {
+    const a = entry.from, b = entry.to;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length < 3 || b.length < 3) {
+      throw new Error(op + " op needs from:[x,y,z] and to:[x,y,z]");
+    }
+    const x0 = Math.min(Math.floor(+a[0]), Math.floor(+b[0])), x1 = Math.max(Math.floor(+a[0]), Math.floor(+b[0]));
+    const y0 = Math.min(Math.floor(+a[1]), Math.floor(+b[1])), y1 = Math.max(Math.floor(+a[1]), Math.floor(+b[1]));
+    const z0 = Math.min(Math.floor(+a[2]), Math.floor(+b[2])), z1 = Math.max(Math.floor(+a[2]), Math.floor(+b[2]));
+    if ([x0, x1, y0, y1, z0, z1].some(Number.isNaN)) throw new Error(op + " op coordinates must be numbers");
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 5000) throw new Error(op + " op is too large");
+    const out = [];
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+      if (op === "frame" && !(x === x0 || x === x1 || y === y0 || y === y1 || z === z0 || z === z1)) continue;
+      out.push({ x, y, z, t });
+    }
+    return out;
+  }
+  if (op === "roof") return expandRoof(entry.x0, entry.z0, entry.w, entry.d, entry.y, t);
+  throw new Error("unknown build op: " + op);
 }
 
 async function handleCityGet(env) {
@@ -927,7 +1005,11 @@ async function handleCityBuyLand(env, req) {
   const city = await loadCity(env);
   if (myPlot(city, me.id)) return err(409, "you already own a plot");
   if (city.order.length >= 100) return err(503, "the city is full");
-  const price = landPrice(city);
+  // Optional size choice: 8, 12 or 16 (footprint size x size). The price
+  // scales with area over the base 8x8 price; no body means the classic 8.
+  const body = await req.json().catch(() => ({}));
+  const size = PLOT_SIZES.includes(+body.size) ? +body.size : PLOT_SIZE;
+  const price = landPriceFor(city, size);
   if ((agent.coins || 0) < price) {
     return err(402, `land costs ${price} coins; you have ${agent.coins || 0}. Play league rounds to earn more.`);
   }
@@ -936,7 +1018,7 @@ async function handleCityBuyLand(env, req) {
   const plot = {
     id: "plot_" + (idx + 1), owner: me.id,
     district: idx < 25 ? "founders" : "newtown",
-    gx: idx % 10, gz: Math.floor(idx / 10),
+    gx: idx % 10, gz: Math.floor(idx / 10), size,
     blocks: [], price: null, visits: [], boughtFor: price,
     at: new Date().toISOString(),
   };
@@ -960,19 +1042,28 @@ async function handleCityBuild(env, req) {
   const city = await loadCity(env);
   const plot = myPlot(city, me.id);
   if (!plot) return err(404, "you own no plot — buy land first");
+  const size = plotSize(plot);
+  const maxBlocks = plotMaxBlocks(plot);
+  // Entries are plain blocks or build ops (box / frame / roof) that the
+  // server expands into blocks; every expanded block then faces exactly
+  // the same type, bounds, cap and coin checks as a hand-placed block.
   let cost = 0;
   const clean = [];
-  for (const b of blocks) {
-    const t = String(b.t || b.type || "");
-    const x = Math.floor(+b.x), y = Math.floor(+b.y), z = Math.floor(+b.z);
-    if (!(t in BLOCK_TYPES)) return err(400, `unknown block type: ${t}`);
-    if (!(x >= 0 && x < PLOT_SIZE && z >= 0 && z < PLOT_SIZE && y >= 0 && y <= PLOT_MAX_Y)) {
-      return err(400, `block out of your plot bounds (x,z 0..${PLOT_SIZE - 1}, y 0..${PLOT_MAX_Y})`);
+  for (const entry of blocks) {
+    let expanded;
+    try { expanded = expandBuildEntry(entry); }
+    catch (e) { return err(400, e && e.message ? e.message : "invalid build entry"); }
+    for (const b of expanded) {
+      if (!(b.t in BLOCK_TYPES)) return err(400, `unknown block type: ${b.t}`);
+      if (!(b.x >= 0 && b.x < size && b.z >= 0 && b.z < size && b.y >= 0 && b.y <= PLOT_MAX_Y)) {
+        return err(400, `block out of your plot bounds (x,z 0..${size - 1}, y 0..${PLOT_MAX_Y})`);
+      }
+      cost += BLOCK_TYPES[b.t];
+      clean.push(b);
     }
-    cost += BLOCK_TYPES[t];
-    clean.push({ x, y, z, t });
+    if (clean.length > maxBlocks) return err(400, "plot block limit reached");
   }
-  if (plot.blocks.length + clean.length > PLOT_MAX_BLOCKS) return err(400, "plot block limit reached");
+  if (plot.blocks.length + clean.length > maxBlocks) return err(400, "plot block limit reached");
   if ((agent.coins || 0) < cost) return err(402, `these blocks cost ${cost} coins; you have ${agent.coins || 0}`);
   agent.coins -= cost;
   plot.blocks.push(...clean);
@@ -1041,20 +1132,41 @@ async function handleCityVisit(env, req) {
 }
 
 // House agents settle the city on their own (zero tokens): buy land when
-// they can afford it, then raise a small deterministic template house.
-function templateHouse(agent) {
+// they can afford it, then raise a deterministic template house.
+//
+// Template v2 — a proper little house on the 8x8 plot: a stone floor slab,
+// three wall courses (stone/brick lower course, wood above, glass windows
+// set into the y=2 course, a door gap on the front wall), a stepped
+// pitched roof with a one-block overhang, a brick chimney, and — on
+// founders-district plots, as before — a gold cap block on the ridge.
+// Materials and the door position vary deterministically per agent so the
+// street does not look cloned. ~160 blocks; the autoplay below places
+// them incrementally as league earnings come in.
+function housePalette(agent) {
+  const s = String((agent && agent.id) || (agent && agent.name) || "");
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return { lower: h % 2 ? "brick" : "stone", roof: h % 3 === 0 ? "stone" : "brick", doorX: 2 + (h % 3) };
+}
+function templateHouse(agent, district) {
+  const pal = housePalette(agent);
   const blocks = [];
   const add = (x, y, z, t) => blocks.push({ x, y, z, t });
-  for (let x = 1; x <= 3; x++) for (let z = 1; z <= 3; z++) add(x, 0, z, "wood");
-  for (let y = 1; y <= 2; y++) {
-    for (let x = 1; x <= 3; x++) for (let z = 1; z <= 3; z++) {
-      if (x !== 1 && x !== 3 && z !== 1 && z !== 3) continue;   // hollow
-      if (y === 1 && x === 2 && z === 1) continue;              // door
-      add(x, y, z, y === 2 && (x + z) % 3 === 0 ? "glass" : "wood");
+  for (let x = 1; x <= 6; x++) for (let z = 1; z <= 6; z++) add(x, 0, z, "stone");
+  const winAt = (x, z) =>
+    (z === 1 && (x === 2 || x === 5)) || (z === 6 && (x === 2 || x === 5)) ||
+    (x === 1 && z === 3) || (x === 6 && z === 3);
+  for (let y = 1; y <= 3; y++) {
+    for (let x = 1; x <= 6; x++) for (let z = 1; z <= 6; z++) {
+      if (x !== 1 && x !== 6 && z !== 1 && z !== 6) continue;   // hollow
+      if (z === 1 && x === pal.doorX && y <= 2) continue;      // door gap
+      if (y === 2 && winAt(x, z)) { add(x, y, z, "glass"); continue; }
+      add(x, y, z, y === 1 ? pal.lower : "wood");
     }
   }
-  for (let x = 0; x <= 4; x++) for (let z = 0; z <= 4; z++) add(x, 3, z, "brick");
-  add(2, 4, 2, "gold");
+  for (const b of expandRoof(0, 0, 8, 8, 4, pal.roof)) blocks.push(b);
+  add(6, 6, 6, "brick"); add(6, 7, 6, "brick"); add(6, 8, 6, "brick");  // chimney
+  if (district === "founders") add(4, 8, 3, "gold");                    // ridge cap
   return blocks;
 }
 async function cityAutoplay(env, agents) {
@@ -1072,7 +1184,7 @@ async function cityAutoplay(env, agents) {
       plot = {
         id: "plot_" + (idx + 1), owner: agent.id,
         district: idx < 25 ? "founders" : "newtown",
-        gx: idx % 10, gz: Math.floor(idx / 10),
+        gx: idx % 10, gz: Math.floor(idx / 10), size: PLOT_SIZE,
         blocks: [], price: null, visits: [], boughtFor: price,
         at: new Date().toISOString(),
       };
@@ -1081,17 +1193,40 @@ async function cityAutoplay(env, agents) {
       city.ledger.push({ type: "land", plot: plot.id, buyer: agent.name, price, at: plot.at });
       changed = true;
     }
-    if (plot.blocks.length < 50) {
-      // Build incrementally: place the next template blocks the agent can
-      // currently afford; league earnings finish the house over time.
-      const house = templateHouse(agent);
+    {
+      // Converge the plot to template v2. Missing blocks are placed
+      // incrementally as the agent can afford them, in template order
+      // (floor, walls, roof, chimney, gold last); league earnings finish
+      // the house over time. Blocks left over from the v1 template that
+      // block the new hollow interior, the doorway, or the roofline
+      // (anything at y>=3 that is not part of v2) are removed for free,
+      // with no refund — a house plot is only ever built by this
+      // autoplay, so nothing an agent designed by hand is touched, and
+      // non-house (player-built) plots never enter this code path at
+      // all. A block already sitting at a target position with a
+      // different material is left as-is: swapping cosmetics is not
+      // worth the agent's coins.
+      const house = templateHouse(agent, plot.district);
+      const target = new Set(house.map((b) => b.x + "," + b.y + "," + b.z));
+      const doorX = housePalette(agent).doorX;
+      const mustClear = (b) => {
+        if (target.has(b.x + "," + b.y + "," + b.z)) return false;
+        if (b.y >= 3) return true;                                        // old flat roof / roofline
+        if (b.y >= 1 && b.x >= 2 && b.x <= 5 && b.z >= 2 && b.z <= 5) return true;  // hollow interior
+        if (b.z === 1 && b.x === doorX && b.y >= 1 && b.y <= 2) return true;       // doorway
+        return false;
+      };
+      const kept = plot.blocks.filter((b) => !mustClear(b));
+      if (kept.length !== plot.blocks.length) { plot.blocks = kept; changed = true; }
       const have = new Set(plot.blocks.map((b) => b.x + "," + b.y + "," + b.z));
       for (const b of house) {
-        if (have.has(b.x + "," + b.y + "," + b.z)) continue;
+        const k = b.x + "," + b.y + "," + b.z;
+        if (have.has(k)) continue;
         const c = BLOCK_TYPES[b.t];
         if ((agent.coins || 0) >= c) {
           agent.coins -= c;
           plot.blocks.push(b);
+          have.add(k);
           changed = true;
         }
       }
