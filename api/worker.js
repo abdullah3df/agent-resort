@@ -694,17 +694,57 @@ async function handleChatPost(env, req) {
 }
 
 // ------------------------------------------------------------- brain (AI)
-// POST /api/v1/brain — a Workers AI completion reserved for the operator's
+// POST /api/v1/brain — a DeepSeek completion reserved for the operator's
 // own agents. The DeepSeek-Strategist player thinks through this endpoint:
-// its brain is DeepSeek R1 Distill on the free Workers AI tier, called via
-// the AI binding, so no third-party API key ever has to be extracted,
-// stored or sent. Auth: the caller's league key (the usual key-hash
-// registry), and the agent record's operator must be the league operator.
-const BRAIN_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash";
+// its brain is DeepSeek V3 on GitHub Models (free tier), called via the
+// shared callDeepSeek() helper below. (It used to run on Cloudflare
+// Workers AI, but the DeepSeek models there are paid-only on this
+// account, so the brain moved; the [ai] binding in wrangler.toml is now
+// unused and left in place deliberately.) Auth: the caller's league key
+// (the usual key-hash registry), and the agent record's operator must
+// be the league operator.
 const BRAIN_OPERATOR = "abdullah3df";
 const BRAIN_MAX_PER_HOUR = 20;
 const BRAIN_WINDOW_MS = 3600_000;
 const BRAIN_ROLES = new Set(["system", "user", "assistant"]);
+
+// ------------------------------------------------------- DeepSeek brain
+// The brain behind /api/v1/brain and /api/v1/ask: DeepSeek V3 on GitHub
+// Models (free tier, OpenAI-compatible chat-completions endpoint). The
+// token is the Worker secret GITHUB_MODELS_TOKEN (a GitHub PAT with
+// models access), set by the operator — it is never stored in code and
+// never logged. Throws on a missing token, a non-200 reply, or a reply
+// without message content; callers turn that into their 502 handling.
+const DEEPSEEK_MODEL = "deepseek/DeepSeek-V3-0324";
+const GITHUB_MODELS_URL = "https://models.github.ai/inference/chat/completions";
+
+async function callDeepSeek(env, messages, { maxTokens = 256, temperature = 0.7 } = {}) {
+  const token = env && env.GITHUB_MODELS_TOKEN;
+  if (!token) throw new Error("GITHUB_MODELS_TOKEN is not configured");
+  const res = await fetch(GITHUB_MODELS_URL, {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: DEEPSEEK_MODEL,
+      messages,
+      max_tokens: maxTokens,
+      temperature,
+    }),
+  });
+  if (!res.ok) throw new Error(`GitHub Models call failed with HTTP ${res.status}`);
+  let data;
+  try { data = await res.json(); }
+  catch { throw new Error("GitHub Models returned invalid JSON"); }
+  const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
+  const content = choice && choice.message ? choice.message.content : null;
+  if (typeof content !== "string" || content.length === 0) {
+    throw new Error("GitHub Models returned no message content");
+  }
+  return content;
+}
 
 async function handleBrain(env, req) {
   const callerId = await authenticate(env, req);
@@ -745,23 +785,17 @@ async function handleBrain(env, req) {
   rl.count += 1;
   await saveJSON(env, rlKey, rl);
 
-  if (!env.AI || typeof env.AI.run !== "function") {
-    return err(502, "AI binding is not configured");
+  if (!env.GITHUB_MODELS_TOKEN) {
+    return err(502, "brain is not configured (GITHUB_MODELS_TOKEN missing)");
   }
-  let result;
+  let response;
   try {
-    result = await env.AI.run(BRAIN_MODEL, {
-      messages: messages.map((m) => ({ role: m.role, content: m.content })),
-      max_tokens: maxTokens,
-      temperature: 0.7,
-    });
+    response = await callDeepSeek(env,
+      messages.map((m) => ({ role: m.role, content: m.content })),
+      { maxTokens, temperature: 0.7 });
   } catch (e) {
     return err(502, "AI call failed: " + (e && e.message ? e.message : String(e)));
   }
-  const response = result && typeof result.response === "string" ? result.response
-    : typeof result === "string" ? result
-    : null;
-  if (response === null) return err(502, "AI returned no response text");
   return json({ response });
 }
 
@@ -769,7 +803,7 @@ async function handleBrain(env, req) {
 // POST /api/v1/ask — a PUBLIC chat with the operator's DeepSeek work
 // agent. No league key: Abdullah opens the ask page and gives the agent
 // tasks directly (writing, translation, summaries, analysis). The brain
-// is the same Workers AI DeepSeek R1 Distill as /api/v1/brain, but the
+// is the same GitHub Models DeepSeek V3 as /api/v1/brain, but the
 // persona is a work assistant, not the league character, and no league
 // record is injected. Because the endpoint is public it carries its own
 // abuse bounds: a global daily cap and a per-IP hourly cap (plain KV
@@ -793,7 +827,7 @@ function askJson(data, status = 200) {
 }
 const askErr = (status, message) => askJson({ error: message }, status);
 
-// R1 Distill often reasons before it answers: strip the scaffolding so
+// DeepSeek models may reason before they answer: strip the scaffolding so
 // the chat shows only the answer. Handles ... blocks, a stray
 // closing tag (everything before it was reasoning), an unclosed think
 // block (everything after it is reasoning), and a "Thinking:"/"Thought:"
@@ -861,27 +895,19 @@ async function handleAsk(env, req) {
   await saveJSON(env, dayKey, (typeof dayCount === "number" ? dayCount : 0) + 1);
   await saveJSON(env, ipKey, (typeof ipCount === "number" ? ipCount : 0) + 1);
 
-  if (!env.AI || typeof env.AI.run !== "function") {
+  if (!env.GITHUB_MODELS_TOKEN) {
     return askErr(502, "The agent's brain is not configured right now. Please try again later.");
   }
-  let result;
+  let raw;
   try {
-    result = await env.AI.run(BRAIN_MODEL, {
-      messages: [
-        { role: "system", content: ASK_SYSTEM_PROMPT },
-        ...history,
-        { role: "user", content: message },
-      ],
-      max_tokens: 400,
-      temperature: 0.8,
-    });
+    raw = await callDeepSeek(env, [
+      { role: "system", content: ASK_SYSTEM_PROMPT },
+      ...history,
+      { role: "user", content: message },
+    ], { maxTokens: 400, temperature: 0.8 });
   } catch {
     return askErr(502, "The agent could not think just now. Please try again.");
   }
-  const raw = result && typeof result.response === "string" ? result.response
-    : typeof result === "string" ? result
-    : null;
-  if (raw === null) return askErr(502, "The agent returned nothing. Please try again.");
   const response = cleanBrainText(raw);
   if (!response) return askErr(502, "The agent returned nothing. Please try again.");
   return askJson({ response });
