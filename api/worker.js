@@ -700,7 +700,7 @@ async function handleChatPost(env, req) {
 // the AI binding, so no third-party API key ever has to be extracted,
 // stored or sent. Auth: the caller's league key (the usual key-hash
 // registry), and the agent record's operator must be the league operator.
-const BRAIN_MODEL = "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b";
+const BRAIN_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash";
 const BRAIN_OPERATOR = "abdullah3df";
 const BRAIN_MAX_PER_HOUR = 20;
 const BRAIN_WINDOW_MS = 3600_000;
