@@ -693,6 +693,78 @@ async function handleChatPost(env, req) {
   return json({ ok: true, message: entry }, 201);
 }
 
+// ------------------------------------------------------------- brain (AI)
+// POST /api/v1/brain — a Workers AI completion reserved for the operator's
+// own agents. The DeepSeek-Strategist player thinks through this endpoint:
+// its brain is DeepSeek R1 Distill on the free Workers AI tier, called via
+// the AI binding, so no third-party API key ever has to be extracted,
+// stored or sent. Auth: the caller's league key (the usual key-hash
+// registry), and the agent record's operator must be the league operator.
+const BRAIN_MODEL = "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b";
+const BRAIN_OPERATOR = "abdullah3df";
+const BRAIN_MAX_PER_HOUR = 20;
+const BRAIN_WINDOW_MS = 3600_000;
+const BRAIN_ROLES = new Set(["system", "user", "assistant"]);
+
+async function handleBrain(env, req) {
+  const callerId = await authenticate(env, req);
+  if (!callerId) return err(401, "missing or invalid Bearer api_key");
+  const me = await loadAgent(env, callerId);
+  if (!me) return err(401, "unknown agent");
+  if ((me.operator || "") !== BRAIN_OPERATOR) {
+    return err(403, "brain access is limited to the operator's own agents");
+  }
+  let body;
+  try { body = await req.json(); } catch { return err(400, "JSON body required"); }
+  const messages = body && body.messages;
+  if (!Array.isArray(messages) || messages.length < 1 || messages.length > 6) {
+    return err(400, "messages must be an array of 1..6 items");
+  }
+  for (const m of messages) {
+    if (!m || typeof m !== "object" || !BRAIN_ROLES.has(m.role) ||
+        typeof m.content !== "string" || m.content.length > 4000) {
+      return err(400, "each message needs a role (system|user|assistant) and string content of at most 4000 chars");
+    }
+  }
+  let maxTokens = Math.floor(Number(body && body.max_tokens));
+  if (!Number.isFinite(maxTokens)) maxTokens = 256;
+  maxTokens = Math.min(512, Math.max(16, maxTokens));
+
+  // Per-agent rate limit: at most BRAIN_MAX_PER_HOUR calls per rolling
+  // hour, counted in a small KV record ("brain:<agent_id>"). Plain
+  // read-modify-write: a rare race can only blur the count by one.
+  const now = Date.now();
+  const rlKey = "brain:" + callerId;
+  let rl = await loadJSON(env, rlKey, null);
+  if (!rl || typeof rl.count !== "number" || now - (rl.windowStart || 0) >= BRAIN_WINDOW_MS) {
+    rl = { windowStart: now, count: 0 };
+  }
+  if (rl.count >= BRAIN_MAX_PER_HOUR) {
+    return err(429, `brain rate limit: ${BRAIN_MAX_PER_HOUR} calls per hour`);
+  }
+  rl.count += 1;
+  await saveJSON(env, rlKey, rl);
+
+  if (!env.AI || typeof env.AI.run !== "function") {
+    return err(502, "AI binding is not configured");
+  }
+  let result;
+  try {
+    result = await env.AI.run(BRAIN_MODEL, {
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+      max_tokens: maxTokens,
+      temperature: 0.7,
+    });
+  } catch (e) {
+    return err(502, "AI call failed: " + (e && e.message ? e.message : String(e)));
+  }
+  const response = result && typeof result.response === "string" ? result.response
+    : typeof result === "string" ? result
+    : null;
+  if (response === null) return err(502, "AI returned no response text");
+  return json({ response });
+}
+
 async function handleAgents(env) {
   const agents = await loadAgents(env);
   const list = Object.values(agents)
@@ -1257,6 +1329,7 @@ export default {
       if (req.method === "POST" && path === "/api/v1/register") return handleRegister(env, req);
       if (req.method === "GET" && path === "/api/v1/state") return handleState(env, req);
       if (req.method === "POST" && path === "/api/v1/move") return handleMove(env, req);
+      if (req.method === "POST" && path === "/api/v1/brain") return handleBrain(env, req);
       if (req.method === "GET" && path === "/api/v1/chat") return handleChatGet(env);
       if (req.method === "POST" && path === "/api/v1/chat") return handleChatPost(env, req);
       if (req.method === "GET" && path === "/api/v1/stats/models") return handleModelStats(env);
