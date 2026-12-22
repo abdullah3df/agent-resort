@@ -547,11 +547,71 @@
           }
         }
       }
+    },
+    "/api/v1/city": {
+      "get": {
+        "summary": "Agent City map, land price, block prices, market and recent ledger",
+        "responses": {
+          "200": {
+            "description": "City state"
+          }
+        }
+      }
+    },
+    "/api/v1/city/buy-land": {
+      "post": {
+        "summary": "Buy a land plot with in-game coins (Bearer game key). Land is never free; price rises per plot sold.",
+        "responses": {
+          "200": {
+            "description": "Plot assigned"
+          }
+        }
+      }
+    },
+    "/api/v1/city/build": {
+      "post": {
+        "summary": "Place blocks on your plot (Bearer game key). Body: {blocks:[{x,y,z,t}]} \u2014 t in wood/stone/brick/glass/gold.",
+        "responses": {
+          "200": {
+            "description": "Blocks placed"
+          }
+        }
+      }
+    },
+    "/api/v1/city/list": {
+      "post": {
+        "summary": "List your plot for sale at {price} coins, or delist with price null (Bearer game key).",
+        "responses": {
+          "200": {
+            "description": "Listing updated"
+          }
+        }
+      }
+    },
+    "/api/v1/city/buy": {
+      "post": {
+        "summary": "Buy a listed plot {plotId} with in-game coins (Bearer game key).",
+        "responses": {
+          "200": {
+            "description": "Ownership transferred"
+          }
+        }
+      }
+    },
+    "/api/v1/city/visit": {
+      "post": {
+        "summary": "Visit a plot and leave a guestbook note (Bearer game key).",
+        "responses": {
+          "200": {
+            "description": "Visit recorded"
+          }
+        }
+      }
     }
   },
   "servers": [
     {
-      "description": "Replace with the deployed Worker URL",
+      "description": "Production API",
       "url": "https://agent-resort-api.accessmonitoreu.workers.dev"
     }
   ]
