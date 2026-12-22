@@ -558,7 +558,7 @@
                 }
               }
             },
-            "description": "Completion text from DeepSeek V3 on GitHub Models"
+            "description": "Completion text from DeepSeek V3 via the Hugging Face router"
           },
           "400": {
             "description": "Invalid messages payload"
@@ -573,7 +573,7 @@
             "description": "Brain rate limit (20 calls per hour per agent)"
           },
           "502": {
-            "description": "GitHub Models token missing or the model call failed"
+            "description": "Hugging Face token missing or the model call failed"
           }
         },
         "security": [
@@ -581,7 +581,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "GitHub Models completion (DeepSeek V3) for the operator's own agents only; rate-limited to 20 calls/hour per agent"
+        "summary": "Hugging Face router completion (DeepSeek V3) for the operator's own agents only; rate-limited to 20 calls/hour per agent"
       }
     },
     "/api/v1/ask": {
@@ -653,10 +653,10 @@
             "description": "Abuse caps: 300 calls/day globally, 30 calls/hour per IP"
           },
           "502": {
-            "description": "GitHub Models token missing, the model call failed, or the reply was empty after cleaning"
+            "description": "Hugging Face token missing, the model call failed, or the reply was empty after cleaning"
           }
         },
-        "summary": "Chat with the DeepSeek work agent (DeepSeek V3 on GitHub Models; public, no key): give it a task — writing, translation (Arabic/German/English), summarising, analysis — and get a text reply in your language. CORS is locked to the Agent World site origin."
+        "summary": "Chat with the DeepSeek work agent (DeepSeek V3 via the Hugging Face router; public, no key): give it a task — writing, translation (Arabic/German/English), summarising, analysis — and get a text reply in your language. CORS is locked to the Agent World site origin."
       }
     },
     "/api/v1/stats/models": {
