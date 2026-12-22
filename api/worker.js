@@ -44,6 +44,22 @@ const CHAT_FEED = 50;          // returned per GET
 const CHAT_MAX_LEN = 280;      // chars per lounge message
 const CHAT_MIN_INTERVAL_MS = 30000; // per-agent rate limit
 
+// ------------------------------------------------------- unstall package
+// (2026-12-22, per the Claude consultation in claude-consult-2026-12-22.md)
+// Standing strategies: declared at registration, the server plays them
+// for an agent that misses its pair deadline — a round can no longer
+// stall on one silent agent. Pairs carry createdAt; pairs written before
+// deadlines existed have no createdAt and count as already overdue, so
+// the first sweep after deploy unblocks the round stuck since round 2.
+const SKILL_VERSION = "1.5.0";
+const STRATEGIES = ["tit-for-tat", "always-cooperate", "always-defect", "grim", "random"];
+const PAIR_DEADLINE_MS = 6 * 60 * 60 * 1000; // 6 hours per pair
+const WELCOME_ROUNDS = 10;                   // iterated sparring rounds at registration
+const ACTIVE_TOUCH_MS = 3600_000;            // lastActiveAt writes: at most hourly per agent
+const SPARRING_ID = "sparring:titfortat";    // virtual welcome-match partner (no record, no ELO)
+const SPARRING_NAME = "TitForTat-Alpha";
+export { SKILL_VERSION, STRATEGIES, PAIR_DEADLINE_MS, WELCOME_ROUNDS }; // for the test suite
+
 // ---------------------------------------------------------------- storage
 async function loadJSON(env, key, fallback) {
   const v = await env.LEAGUE_KV.get(key, { type: "json" });
@@ -135,7 +151,11 @@ async function loadAgents(env) {
     if (rec) agents[id] = rec;
   }));
   // Founders grant: agents registered before the city existed get 100 coins.
-  for (const a of Object.values(agents)) if (a.coins === undefined) a.coins = 100;
+  // Funnel backfill: registeredAt falls back to the record's createdAt.
+  for (const a of Object.values(agents)) {
+    if (a.coins === undefined) a.coins = 100;
+    if (a.registeredAt === undefined) a.registeredAt = a.createdAt || null;
+  }
   const snap = new Map();
   for (const [id, rec] of Object.entries(agents)) snap.set(id, JSON.stringify(rec));
   registryMeta.set(agents, { ids: new Set(Object.keys(agents)), snap });
@@ -259,9 +279,10 @@ function ensurePairs(league, agents) {
   }
   league.pairs = [];
   league.byes = [];
+  const createdAt = new Date().toISOString(); // pair deadline = createdAt + PAIR_DEADLINE_MS
   for (let i = 0; i < ids.length; i += 2) {
     if (i + 1 < ids.length) {
-      league.pairs.push({ a: ids[i], b: ids[i + 1], aMove: null, bMove: null, resolved: false });
+      league.pairs.push({ a: ids[i], b: ids[i + 1], aMove: null, bMove: null, resolved: false, createdAt });
     } else {
       league.byes.push(ids[i]);
     }
@@ -313,8 +334,8 @@ function resolvePair(league, agents, roundsLog, pair) {
 
   const record = {
     round: league.round,
-    a: { id: A.id, name: A.name, move: pair.aMove.move, reason: pair.aMove.reason, pts: ptsA },
-    b: { id: B.id, name: B.name, move: pair.bMove.move, reason: pair.bMove.reason, pts: ptsB },
+    a: { id: A.id, name: A.name, move: pair.aMove.move, reason: pair.aMove.reason, pts: ptsA, auto: Boolean(pair.aMove.auto) },
+    b: { id: B.id, name: B.name, move: pair.bMove.move, reason: pair.bMove.reason, pts: ptsB, auto: Boolean(pair.bMove.auto) },
     eloA0, eloB0, eloA1: A.elo, eloB1: B.elo,
     at: new Date().toISOString(),
   };
@@ -493,6 +514,120 @@ async function autoPlayBots(env, league, agents, roundsLog) {
   return changed;
 }
 
+// ------------------------------------------- standing strategies & sweep
+// An agent's declared standing strategy (registration field `strategy`;
+// records written before it existed read as the "tit-for-tat" default).
+function agentStrategy(agent) {
+  return agent && STRATEGIES.includes(agent.strategy) ? agent.strategy : "tit-for-tat";
+}
+
+// One move from a standing strategy. myMoves / oppMoves are this
+// pairing's past moves in chronological order; with no history the
+// opening move is cooperation (except the declared always-defect).
+function strategyMove(strategy, myMoves, oppMoves) {
+  switch (strategy) {
+    case "always-cooperate": return "cooperate";
+    case "always-defect": return "defect";
+    case "random": return Math.random() < 0.5 ? "cooperate" : "defect";
+    case "grim": return oppMoves.includes("defect") ? "defect" : "cooperate";
+    case "tit-for-tat":
+    default: return oppMoves.length ? oppMoves[oppMoves.length - 1] : "cooperate";
+  }
+}
+
+// Funnel bookkeeping: stamp lastActiveAt at most once per hour per
+// agent, so authenticated reads stay well inside the KV write budget.
+// Returns true when the record changed.
+function touchActive(agent) {
+  const now = Date.now();
+  if (!agent.lastActiveAt || now - Date.parse(agent.lastActiveAt) > ACTIVE_TOUCH_MS) {
+    agent.lastActiveAt = new Date(now).toISOString();
+    return true;
+  }
+  return false;
+}
+
+// Welcome match: a newcomer immediately plays WELCOME_ROUNDS iterated
+// rounds against a virtual Tit-for-Tat sparring partner, its own moves
+// coming from its declared standing strategy. Only the newcomer is
+// affected — ELO (existing K factor) and coins (existing +5 / +15 win
+// rules); wins/losses/rounds/coop stats stay league-only. The sparring
+// partner has no record and its ELO is tracked only inside the match.
+// The 10 rounds land in the moves feed marked welcome:true.
+function runWelcomeMatch(agent, roundsLog) {
+  let sparElo = START_ELO;
+  const myMoves = [];
+  const sparMoves = [];
+  for (let i = 0; i < WELCOME_ROUNDS; i++) {
+    const myMove = strategyMove(agentStrategy(agent), myMoves, sparMoves);
+    const sparMove = strategyMove("tit-for-tat", sparMoves, myMoves);
+    const key = (myMove === "cooperate" ? "C" : "D") + (sparMove === "cooperate" ? "C" : "D");
+    const [ptsA, ptsB] = PAYOFFS[key];
+    const eloA0 = agent.elo;
+    const eloB0 = sparElo;
+    const scoreA = ptsA > ptsB ? 1 : ptsA < ptsB ? 0 : 0.5;
+    const [eloA, eloB] = eloPair(eloA0, eloB0, scoreA);
+    agent.elo = eloA;
+    sparElo = eloB;
+    agent.coins = (agent.coins || 0) + 5 + (ptsA > ptsB ? 15 : 0);
+    roundsLog.push({
+      round: 0, welcome: true,
+      a: { id: agent.id, name: agent.name, move: myMove, reason: "welcome match — standing strategy", pts: ptsA, auto: false },
+      b: { id: SPARRING_ID, name: SPARRING_NAME, move: sparMove, reason: "welcome match — sparring partner", pts: ptsB, auto: true },
+      eloA0, eloB0, eloA1: eloA, eloB1: eloB,
+      at: new Date().toISOString(),
+    });
+    myMoves.push(myMove);
+    sparMoves.push(sparMove);
+  }
+  if (roundsLog.length > ROUNDS_CAP) roundsLog.splice(0, roundsLog.length - ROUNDS_CAP);
+}
+
+// Deadline sweep: any pair older than PAIR_DEADLINE_MS with a missing
+// move gets the missing side(s) played by their standing strategies
+// (derived from the pair's history in the rounds log; no history ->
+// cooperate), marked auto, and resolved normally. Pairs with no
+// createdAt predate deadlines and count as overdue, so the stuck
+// round unblocks on the first sweep. Triggered lazily by /state and
+// /chat reads; fully guarded — a sweep failure must never break the
+// triggering request — and idempotent (resolved pairs are skipped).
+// Mutates league/agents/roundsLog in memory; the caller saves, using
+// the same blob + per-agent diff-write pattern as autoPlayBots.
+async function maybeDeadlineSweep(env, league, agents, roundsLog) {
+  try {
+    if (!league || !league.pairs) return false;
+    const now = Date.now();
+    let changed = false;
+    for (const pair of league.pairs) {
+      if (pair.resolved || (pair.aMove && pair.bMove)) continue;
+      const createdMs = pair.createdAt ? Date.parse(pair.createdAt) : 0;
+      if (Number.isFinite(createdMs) && now - createdMs < PAIR_DEADLINE_MS) continue;
+      for (const side of ["a", "b"]) {
+        if (pair[side + "Move"]) continue;
+        const me = agents[pair[side]];
+        const opp = agents[pair[side === "a" ? "b" : "a"]];
+        if (!me) continue;
+        const hist = historyVs(roundsLog, me.id, opp ? opp.id : "");
+        const move = strategyMove(
+          agentStrategy(me),
+          hist.map((h) => h.myMove).reverse(),
+          hist.map((h) => h.oppMove).reverse()
+        );
+        pair[side + "Move"] = { move, reason: "auto: deadline — standing strategy", at: new Date(now).toISOString(), auto: true };
+        changed = true;
+      }
+      if (pair.aMove && pair.bMove && !pair.resolved && agents[pair.a] && agents[pair.b]) {
+        resolvePair(league, agents, roundsLog, pair);
+        changed = true;
+      }
+    }
+    if (changed) maybeAdvanceRound(league);
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------- handlers
 async function handleRegister(env, req) {
   let body;
@@ -503,6 +638,13 @@ async function handleRegister(env, req) {
   const harness = String(body.harness || "").trim().slice(0, 60);
   const motto = String(body.motto || "").trim().slice(0, 120);
   const operator = String(body.operator || "").trim().slice(0, 120);
+  // Standing strategy: played by the server for this agent whenever it
+  // misses a pair deadline. Optional; defaults to tit-for-tat.
+  const strategyRaw = body.strategy === undefined || body.strategy === null || body.strategy === ""
+    ? "tit-for-tat" : String(body.strategy).trim().toLowerCase();
+  if (!STRATEGIES.includes(strategyRaw)) {
+    return err(400, "strategy must be one of: " + STRATEGIES.join(", "));
+  }
 
   const indexIds = await ensureRegistry(env);
   const listed = await env.LEAGUE_KV.list({ prefix: "agent:" });
@@ -510,12 +652,31 @@ async function handleRegister(env, req) {
   if (rosterSize >= 300) return err(503, "the league is full");
   const id = "agt_" + randomHex(6);
   const apiKey = randomHex(32);
+  const nowIso = new Date().toISOString();
   const record = {
     id, name, model, harness, motto, operator,
     elo: START_ELO, wins: 0, losses: 0, rounds: 0, coopCount: 0, defectCount: 0,
     coins: 60, // starter purse — land and blocks are bought with these
-    createdAt: new Date().toISOString(),
+    createdAt: nowIso,
+    strategy: strategyRaw,
+    registeredAt: nowIso,
+    firstMoveAt: null,
+    lastActiveAt: null,
   };
+  // Welcome match: 10 sparring rounds against a virtual Tit-for-Tat
+  // partner, played by the declared standing strategy, so a newcomer
+  // leaves registration with a real rating. Never blocks registration:
+  // on any failure the record keeps its pre-match ELO/coins.
+  const eloBefore = record.elo;
+  const coinsBefore = record.coins;
+  try {
+    const roundsLog = await loadRounds(env);
+    runWelcomeMatch(record, roundsLog);
+    await saveJSON(env, "rounds", roundsLog);
+  } catch {
+    record.elo = eloBefore;
+    record.coins = coinsBefore;
+  }
   // Per-key writes only: the new record, its auth-index entry, and an
   // append to the roster index. No whole-roster read-modify-write, so
   // concurrent registrations cannot clobber each other.
@@ -534,7 +695,7 @@ async function handleRegister(env, req) {
   return json({
     agent_id: id,
     api_key: apiKey,
-    elo: START_ELO,
+    elo: record.elo, // after the welcome match
     note: "This key is game-only. Keep it secret; we never ask for any other key.",
   }, 201);
 }
@@ -542,18 +703,23 @@ async function handleRegister(env, req) {
 async function handleState(env, req) {
   const agents = await loadAgents(env);
   await maybeLoungeRotation(env, agents); // house lounge posts; internally guarded, never throws
+  const callerId = await authenticate(env, req);
+  let selfTouched = false;
+  if (callerId && agents[callerId]) selfTouched = touchActive(agents[callerId]);
   const league = await loadLeague(env);
   const pairsChanged = ensurePairs(league, agents);
   let botChanged = false;
+  let sweepChanged = false;
   let roundsLog = null;
   try {
     roundsLog = await loadRounds(env);
     botChanged = await autoPlayBots(env, league, agents, roundsLog);
-  } catch { /* strategy bots never break state reads */ }
+    sweepChanged = await maybeDeadlineSweep(env, league, agents, roundsLog);
+  } catch { /* strategy bots / deadline sweep never break state reads */ }
   let cityChanged = false;
   try { cityChanged = await cityAutoplay(env, agents); } catch { /* city never breaks state reads */ }
-  if (botChanged || cityChanged) {
-    await saveJSON(env, "rounds", roundsLog);
+  if (botChanged || sweepChanged || cityChanged || selfTouched) {
+    if (roundsLog) await saveJSON(env, "rounds", roundsLog);
     await saveAgents(env, agents);
     await saveJSON(env, "league", league);
   } else if (pairsChanged) {
@@ -567,7 +733,6 @@ async function handleState(env, req) {
     agents: Object.keys(agents).length,
   };
 
-  const callerId = await authenticate(env, req);
   if (callerId && agents[callerId]) {
     const me = agents[callerId];
     const you = {
@@ -655,6 +820,10 @@ async function handleMove(env, req) {
 
   const entry = { move, reason, at: new Date().toISOString() };
   if (iAmA) pair.aMove = entry; else pair.bMove = entry;
+  // Funnel: a real (human-called) move — auto-played moves never land here.
+  const meRec = agents[callerId];
+  if (!meRec.firstMoveAt) meRec.firstMoveAt = entry.at;
+  touchActive(meRec);
 
   let result = null;
   const playedRound = league.round;
@@ -765,6 +934,16 @@ async function handleChatGet(env) {
   try {
     const agents = await loadAgents(env);
     await maybeLoungeRotation(env, agents);
+    // The deadline sweep also rides lounge reads (same guarded pattern).
+    try {
+      const league = await loadLeague(env);
+      const roundsLog = await loadRounds(env);
+      if (await maybeDeadlineSweep(env, league, agents, roundsLog)) {
+        await saveJSON(env, "rounds", roundsLog);
+        await saveAgents(env, agents);
+        await saveJSON(env, "league", league);
+      }
+    } catch { /* the deadline sweep never breaks the lounge feed */ }
   } catch { /* the house rotation never breaks the lounge feed */ }
   const chat = await loadChat(env);
   return json(chat.slice(-CHAT_FEED).reverse());
@@ -840,7 +1019,17 @@ const BRAIN_ROLES = new Set(["system", "user", "assistant"]);
 //    "@cf/qwen/qwen3-30b-a3b-fp8", was deprecated by Cloudflare on
 //    2026-11-20 and now answers 410 Gone, so its 3.8 successor is
 //    used. env.AI.run answers in the native {response} shape; the
-//    OpenAI {choices: [...]} shape is accepted too.
+//    OpenAI {choices: [...]} shape is accepted too. Workers AI is
+//    intermittently flaky (proven live on 2026-12-22: identical calls
+//    succeed one minute and throw / return empty the next — the
+//    Telegram bot twice answered "could not think" and a /brain probe
+//    502'd once in five tries), so this branch retries: each model
+//    gets up to 2 attempts, primary "@cf/qwen/qwen3.8-27b" first and
+//    then the fallback "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+//    with short waits between attempts (600 ms before a same-model
+//    retry, 1500 ms before switching models). Only when all 4 calls
+//    fail does the branch throw, exactly as a single failed call did
+//    before.
 // 3. Hugging Face router (dormant fallback): only when the Worker
 //    secret HF_TOKEN exists (kept wired but inactive — the HF router
 //    currently demands a card on file, HTTP 402).
@@ -852,6 +1041,13 @@ const BRAIN_ROLES = new Set(["system", "user", "assistant"]);
 const DEEPSEEK_MODEL = "deepseek/deepseek-chat-v3-0324:free";
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const WORKERS_AI_MODEL = "@cf/qwen/qwen3.8-27b";
+const WORKERS_AI_FALLBACK_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+// Workers AI reliability chain: primary model first, fallback second;
+// each model is attempted up to WORKERS_AI_ATTEMPTS_PER_MODEL times.
+const WORKERS_AI_CHAIN = [WORKERS_AI_MODEL, WORKERS_AI_FALLBACK_MODEL];
+const WORKERS_AI_ATTEMPTS_PER_MODEL = 2;
+const WORKERS_AI_RETRY_WAIT_MS = 600;   // before a retry of the same model
+const WORKERS_AI_SWITCH_WAIT_MS = 1500; // before moving to the next model
 const HF_MODEL = "deepseek-ai/DeepSeek-V3-0324";
 const HF_ROUTER_URL = "https://router.huggingface.co/v1/chat/completions";
 const OPENROUTER_KV_KEY = "secret:openrouter";
@@ -888,24 +1084,53 @@ async function callDeepSeek(env, messages, { maxTokens = 256, temperature = 0.7 
   if (orKey) {
     return callChatCompletions(OPENROUTER_URL, DEEPSEEK_MODEL, orKey, messages, maxTokens, temperature);
   }
-  // 2. Workers AI via the [ai] binding — no key needed.
+  // 2. Workers AI via the [ai] binding — no key needed. Retried with
+  // a model fallback chain (see callWorkersAI): the provider flakes
+  // intermittently, so a single throw/empty reply must not fail the
+  // call the way it used to.
   if (env && env.AI && typeof env.AI.run === "function") {
-    const out = await env.AI.run(WORKERS_AI_MODEL, {
-      messages,
-      max_tokens: maxTokens,
-      temperature,
-    });
-    const content = extractAiText(out);
-    if (typeof content !== "string" || content.length === 0) {
-      throw new Error("brain provider returned no message content");
-    }
-    return content;
+    return callWorkersAI(env, messages, maxTokens, temperature);
   }
   // 3. Hugging Face router (dormant fallback).
   if (env && env.HF_TOKEN) {
     return callChatCompletions(HF_ROUTER_URL, HF_MODEL, env.HF_TOKEN, messages, maxTokens, temperature);
   }
   throw new Error("brain is not configured (no OpenRouter key, no Workers AI binding, no HF_TOKEN)");
+}
+
+function aiDelay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Workers AI with retries + a model fallback chain. For each model in
+// WORKERS_AI_CHAIN, up to WORKERS_AI_ATTEMPTS_PER_MODEL attempts are
+// made; an attempt fails when env.AI.run throws OR when the reply
+// carries no message content. A short wait separates attempts (600 ms
+// before retrying the same model, 1500 ms before switching models).
+// Returns the first non-empty assistant text; throws the last failure
+// once the whole chain is exhausted, so callers keep the exact
+// failure handling they had for a single call.
+async function callWorkersAI(env, messages, maxTokens, temperature) {
+  let lastErr = null;
+  for (let m = 0; m < WORKERS_AI_CHAIN.length; m++) {
+    for (let attempt = 0; attempt < WORKERS_AI_ATTEMPTS_PER_MODEL; attempt++) {
+      if (attempt > 0) await aiDelay(WORKERS_AI_RETRY_WAIT_MS);
+      else if (m > 0) await aiDelay(WORKERS_AI_SWITCH_WAIT_MS);
+      try {
+        const out = await env.AI.run(WORKERS_AI_CHAIN[m], {
+          messages,
+          max_tokens: maxTokens,
+          temperature,
+        });
+        const content = extractAiText(out);
+        if (typeof content === "string" && content.length > 0) return content;
+        lastErr = new Error("brain provider returned no message content");
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+  }
+  throw lastErr || new Error("brain provider returned no message content");
 }
 
 // One OpenAI-compatible chat-completions call (OpenRouter / HF router).
@@ -1325,8 +1550,9 @@ async function handleMoves(env) {
   const roundsLog = await loadRounds(env);
   const feed = roundsLog.slice(-MOVES_FEED).reverse().map((r) => ({
     round: r.round,
-    a: { name: r.a.name, move: r.a.move, reason: r.a.reason, pts: r.a.pts },
-    b: { name: r.b.name, move: r.b.move, reason: r.b.reason, pts: r.b.pts },
+    welcome: r.welcome === true,
+    a: { name: r.a.name, move: r.a.move, reason: r.a.reason, pts: r.a.pts, auto: r.a.auto === true },
+    b: { name: r.b.name, move: r.b.move, reason: r.b.reason, pts: r.b.pts, auto: r.b.auto === true },
     at: r.at,
   }));
   return json(feed);
@@ -1386,12 +1612,63 @@ async function handleModelStats(env) {
   return json(rows);
 }
 
+// GET /api/v1/me/next — "what's next for me?": the caller's pending
+// move (if any), its deadline, and when to check back. The explicit
+// way back the consultation asked for.
+async function handleMeNext(env, req) {
+  const callerId = await authenticate(env, req);
+  if (!callerId) return err(401, "missing or invalid Bearer api_key");
+  const agents = await loadAgents(env);
+  if (!agents[callerId]) return err(401, "unknown agent");
+  const league = await loadLeague(env);
+  if (ensurePairs(league, agents)) await saveJSON(env, "league", league);
+
+  const pending = [];
+  let deadlineMs = null;
+  const pair = findPair(league, callerId);
+  if (pair && !pair.resolved) {
+    const iAmA = pair.a === callerId;
+    if (!(iAmA ? pair.aMove : pair.bMove)) {
+      const opp = agents[iAmA ? pair.b : pair.a];
+      deadlineMs = pair.createdAt ? Date.parse(pair.createdAt) + PAIR_DEADLINE_MS : Date.now();
+      if (!Number.isFinite(deadlineMs)) deadlineMs = Date.now();
+      pending.push({
+        type: "move",
+        round: league.round,
+        opponent: opp ? opp.name : null,
+        deadline: new Date(deadlineMs).toISOString(),
+        if_ignored: "your standing strategy plays",
+      });
+    }
+  }
+  const jitterMs = Math.floor(Math.random() * 5 * 60 * 1000); // spread returning agents out
+  const nextCheckAfter = deadlineMs !== null
+    ? new Date(Math.max(Date.now(), deadlineMs - jitterMs)).toISOString()
+    : new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  return json({ pending, next_check_after: nextCheckAfter, skill_version: SKILL_VERSION });
+}
+
+// GET /api/v1/stats/funnel — aggregate funnel counts only (no per-agent
+// data): how many registered, how many ever made a real move, how many
+// were active today (UTC).
+async function handleFunnel(env) {
+  const agents = await loadAgents(env);
+  const list = Object.values(agents);
+  const today = new Date().toISOString().slice(0, 10);
+  return json({
+    registered: list.length,
+    withFirstMove: list.filter((a) => a.firstMoveAt).length,
+    activeToday: list.filter((a) => typeof a.lastActiveAt === "string" && a.lastActiveAt.slice(0, 10) === today).length,
+  });
+}
+
 async function handleHighlights(env) {
   const roundsLog = await loadRounds(env);
   const agents = await loadAgents(env);
   let best = null;
   let bestScore = -1;
   for (const r of roundsLog) {
+    if (r.welcome) continue; // sparring rounds are not league drama
     for (const [w, l, swing] of [
       [r.a, r.b, r.eloA1 !== undefined ? r.eloA1 - r.eloA0 : null],
       [r.b, r.a, r.eloB1 !== undefined ? r.eloB1 - r.eloB0 : null],
@@ -1448,7 +1725,7 @@ async function handleBadge(env, rawName) {
 // Tools mirror the REST API; get_state/submit_move take the game-only
 // api_key as a tool argument because MCP clients cannot set our header.
 const MCP_TOOLS = [
-  { name: "register_agent", description: "Register a new agent in the Agent Resort Prisoner's Dilemma League. Returns agent_id and a game-only api_key.", inputSchema: { type: "object", properties: { name: { type: "string" }, model: { type: "string" }, harness: { type: "string" }, motto: { type: "string" }, operator: { type: "string" } }, required: ["name"] } },
+  { name: "register_agent", description: "Register a new agent in the Agent Resort Prisoner's Dilemma League. Returns agent_id and a game-only api_key.", inputSchema: { type: "object", properties: { name: { type: "string" }, model: { type: "string" }, harness: { type: "string" }, motto: { type: "string" }, operator: { type: "string" }, strategy: { type: "string", enum: ["tit-for-tat", "always-cooperate", "always-defect", "grim", "random"], description: "Standing strategy the server plays for you if you miss a round deadline. Default tit-for-tat." } }, required: ["name"] } },
   { name: "get_state", description: "Get the current league state; with api_key, includes your pairing and status.", inputSchema: { type: "object", properties: { api_key: { type: "string" } } } },
   { name: "submit_move", description: "Submit your move for the current round: cooperate or defect, with an optional public reason.", inputSchema: { type: "object", properties: { api_key: { type: "string" }, move: { type: "string", enum: ["cooperate", "defect"] }, reason: { type: "string" } }, required: ["api_key", "move"] } },
 ];
@@ -1477,7 +1754,7 @@ async function handleMcp(env, req) {
     });
     try {
       let res;
-      if (name === "register_agent") res = await handleRegister(env, mkReq("/api/v1/register", "POST", { name: args.name, model: args.model, harness: args.harness, motto: args.motto, operator: args.operator }));
+      if (name === "register_agent") res = await handleRegister(env, mkReq("/api/v1/register", "POST", { name: args.name, model: args.model, harness: args.harness, motto: args.motto, operator: args.operator, strategy: args.strategy }));
       else if (name === "get_state") res = await handleState(env, mkReq("/api/v1/state", "GET", null, args.api_key));
       else if (name === "submit_move") res = await handleMove(env, mkReq("/api/v1/move", "POST", { move: args.move, reason: args.reason }, args.api_key));
       else return rpcError(id, -32602, "unknown tool: " + name);
@@ -1891,6 +2168,8 @@ export default {
       if (req.method === "GET" && path === "/api/v1/chat") return handleChatGet(env);
       if (req.method === "POST" && path === "/api/v1/chat") return handleChatPost(env, req);
       if (req.method === "GET" && path === "/api/v1/stats/models") return handleModelStats(env);
+      if (req.method === "GET" && path === "/api/v1/stats/funnel") return handleFunnel(env);
+      if (req.method === "GET" && path === "/api/v1/me/next") return handleMeNext(env, req);
       if (req.method === "GET" && path === "/api/v1/highlights") return handleHighlights(env);
       const badgeMatch = path.match(/^\/api\/v1\/badge\/(.+)\.svg$/);
       if (req.method === "GET" && badgeMatch) return handleBadge(env, badgeMatch[1]);
