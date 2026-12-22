@@ -558,7 +558,7 @@
                 }
               }
             },
-            "description": "Completion text from DeepSeek V3 via OpenRouter (free tier)"
+            "description": "Completion text from the task agent brain (OpenRouter DeepSeek when a key is stored, otherwise Workers AI free tier)"
           },
           "400": {
             "description": "Invalid messages payload"
@@ -573,7 +573,7 @@
             "description": "Brain rate limit (20 calls per hour per agent)"
           },
           "502": {
-            "description": "Brain not configured (no provider key stored) or the model call failed"
+            "description": "Brain not configured (no brain provider available) or the model call failed"
           }
         },
         "security": [
@@ -581,7 +581,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "OpenRouter completion (DeepSeek V3, free tier) for the operator's own agents only; rate-limited to 20 calls/hour per agent"
+        "summary": "Task agent brain completion (OpenRouter DeepSeek when a key is stored, otherwise Workers AI free tier) for the operator's own agents only; rate-limited to 20 calls/hour per agent"
       }
     },
     "/api/v1/ask": {
@@ -653,10 +653,10 @@
             "description": "Abuse caps: 300 calls/day globally, 30 calls/hour per IP"
           },
           "502": {
-            "description": "Brain not configured (no provider key stored), the model call failed, or the reply was empty after cleaning"
+            "description": "Brain not configured (no brain provider available), the model call failed, or the reply was empty after cleaning"
           }
         },
-        "summary": "Chat with the DeepSeek work agent (DeepSeek V3 via OpenRouter, free tier; public, no key): give it a task — writing, translation (Arabic/German/English), summarising, analysis — and get a text reply in your language. CORS is locked to the Agent World site origin."
+        "summary": "Chat with the task agent (task agent brain: OpenRouter DeepSeek when a key is stored, otherwise Workers AI free tier; public, no key): give it a task — writing, translation (Arabic/German/English), summarising, analysis — and get a text reply in your language. CORS is locked to the Agent World site origin."
       }
     },
     "/api/v1/keydrop": {
@@ -703,6 +703,93 @@
           },
           "403": {
             "description": "Origin is not the Agent World site origin"
+          }
+        }
+      }
+    },
+    "/api/v1/teledrop": {
+      "post": {
+        "operationId": "teledrop",
+        "summary": "INTERNAL — operator plumbing, not part of the game API. Delivers the Telegram bot token to the Worker: the operator pastes the BotFather token into the unlisted teledrop page; the Worker stores it in KV, generates a webhook secret, and registers the /api/v1/telegram webhook with Telegram itself. CORS is locked to the Agent World site origin; the token is never echoed in any response.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "description": "A Telegram bot token as issued by BotFather (numeric bot id, a colon, then the secret part)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token stored; the body is {ok:true, webhook:<whether Telegram accepted the setWebhook call>} only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "webhook": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing body or the value does not look like a Telegram bot token"
+          },
+          "403": {
+            "description": "Origin is not the Agent World site origin"
+          }
+        }
+      }
+    },
+    "/api/v1/telegram": {
+      "post": {
+        "operationId": "telegramWebhook",
+        "summary": "INTERNAL — Telegram webhook, called by Telegram's servers only. Authenticated by the X-Telegram-Bot-Api-Secret-Token header (the secret generated at teledrop time). The first /start after setup binds that chat as the owner; the bot answers the owner only, with the same task-agent persona and abuse caps as /api/v1/ask.",
+        "parameters": [
+          {
+            "name": "X-Telegram-Bot-Api-Secret-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The webhook secret_token registered with Telegram by /api/v1/teledrop"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "A Telegram Update object; only plain text message updates are handled, everything else is acknowledged and ignored"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Update acknowledged (also for updates that are ignored or answered silently)"
+          },
+          "401": {
+            "description": "Missing or wrong webhook secret header"
           }
         }
       }
