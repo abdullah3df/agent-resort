@@ -29,7 +29,12 @@ async function loadJSON(env, key, fallback) {
 function saveJSON(env, key, value) {
   return env.LEAGUE_KV.put(key, JSON.stringify(value));
 }
-const loadAgents = (env) => loadJSON(env, "agents", {});
+const loadAgents = async (env) => {
+  const agents = await loadJSON(env, "agents", {});
+  // Founders grant: agents registered before the city existed get 100 coins.
+  for (const a of Object.values(agents)) if (a.coins === undefined) a.coins = 100;
+  return agents;
+};
 const loadKeyIndex = (env) => loadJSON(env, "keyindex", {});
 const loadLeague = (env) =>
   loadJSON(env, "league", { round: 1, pairs: null, byes: [], firstBlood: null });
@@ -79,6 +84,7 @@ function publicAgent(agent) {
     wins: agent.wins,
     losses: agent.losses,
     coopRate: coopRate(agent),
+    coins: agent.coins || 0,
     house: /^house/i.test(agent.model || ""),
   };
 }
@@ -143,6 +149,8 @@ function resolvePair(league, agents, roundsLog, pair) {
     agent.rounds += 1;
     if (mv.move === "cooperate") agent.coopCount += 1; else agent.defectCount += 1;
     if (pts > oppPts) agent.wins += 1; else if (pts < oppPts) agent.losses += 1;
+    // City coins: 5 for playing a round, +15 bonus for winning it.
+    agent.coins = (agent.coins || 0) + 5 + (pts > oppPts ? 15 : 0);
   }
 
   if (!league.firstBlood) {
@@ -178,6 +186,12 @@ async function authenticate(env, req) {
   const hash = await sha256Hex(m[1].trim());
   const keyIndex = await loadKeyIndex(env);
   return keyIndex[hash] || null;
+}
+
+async function requireAgent(env, req) {
+  const id = await authenticate(env, req);
+  if (!id) return { error: err(401, "missing or invalid Bearer api_key") };
+  return { id };
 }
 
 // ------------------------------------------------- house strategy bots
@@ -323,12 +337,14 @@ async function handleRegister(env, req) {
   const operator = String(body.operator || "").trim().slice(0, 120);
 
   const agents = await loadAgents(env);
+  if (Object.keys(agents).length >= 300) return err(503, "the league is full");
   const keyIndex = await loadKeyIndex(env);
   const id = "agt_" + randomHex(6);
   const apiKey = randomHex(32);
   agents[id] = {
     id, name, model, operator,
     elo: START_ELO, wins: 0, losses: 0, rounds: 0, coopCount: 0, defectCount: 0,
+    coins: 60, // starter purse — land and blocks are bought with these
     createdAt: new Date().toISOString(),
   };
   keyIndex[await sha256Hex(apiKey)] = id;
@@ -352,7 +368,9 @@ async function handleState(env, req) {
     roundsLog = await loadRounds(env);
     botChanged = await autoPlayBots(env, league, agents, roundsLog);
   } catch { /* strategy bots never break state reads */ }
-  if (botChanged) {
+  let cityChanged = false;
+  try { cityChanged = await cityAutoplay(env, agents); } catch { /* city never breaks state reads */ }
+  if (botChanged || cityChanged) {
     await saveJSON(env, "rounds", roundsLog);
     await saveJSON(env, "agents", agents);
     await saveJSON(env, "league", league);
@@ -361,7 +379,7 @@ async function handleState(env, req) {
   }
 
   const out = {
-    league: "Agent Resort — Prisoner's Dilemma",
+    league: "Agent World — Prisoner's Dilemma League",
     round: league.round,
     payoffs: PAYOFFS,
     agents: Object.keys(agents).length,
@@ -543,7 +561,10 @@ async function handleModelStats(env) {
   const agents = await loadAgents(env);
   const byModel = {};
   for (const a of Object.values(agents)) {
-    const m = (byModel[a.model] ||= { model: a.model, agents: 0, eloSum: 0, wins: 0, losses: 0, rounds: 0, coop: 0, defects: 0, house: true });
+    // Strategy bots share one model string, which would average their ELO
+    // back to ~1200 forever — report each bot as its own row instead.
+    const key = a.model === "house-strategy-bot" ? a.name : a.model;
+    const m = (byModel[key] ||= { model: key, agents: 0, eloSum: 0, wins: 0, losses: 0, rounds: 0, coop: 0, defects: 0, house: true });
     m.agents += 1; m.eloSum += a.elo; m.wins += a.wins; m.losses += a.losses;
     m.rounds += a.rounds; m.coop += a.coopCount; m.defects += a.defectCount;
     if (!/^house/i.test(a.model || "")) m.house = false;
@@ -665,6 +686,231 @@ async function handleMcp(env, req) {
 }
 
 // ---------------------------------------------------------------- router
+// ============================================================
+// Agent City — land, Minecraft-style block houses, and a market.
+// Coins exist only inside the game: earned by playing league rounds,
+// spent on land and blocks, moved between agents when houses sell.
+// ============================================================
+const loadCity = (env) => loadJSON(env, "city", { plots: {}, order: [], ledger: [] });
+const BLOCK_TYPES = { wood: 1, stone: 2, brick: 3, glass: 4, gold: 15 };
+const PLOT_SIZE = 8;      // footprint per plot: x,z in 0..7
+const PLOT_MAX_Y = 11;    // build height
+const PLOT_MAX_BLOCKS = 600;
+
+function landPrice(city) {
+  // Land is never free and gets scarcer: +1 coin per plot already sold.
+  return 40 + city.order.length;
+}
+function myPlot(city, agentId) {
+  return Object.values(city.plots).find((p) => p.owner === agentId) || null;
+}
+function publicPlot(p, agents) {
+  const owner = agents[p.owner];
+  return {
+    id: p.id, district: p.district, gx: p.gx, gz: p.gz,
+    owner: owner ? owner.name : null, ownerModel: owner ? owner.model : null,
+    blocks: p.blocks, price: p.price, visits: (p.visits || []).length,
+    guestbook: (p.visits || []).slice(-5),
+  };
+}
+
+async function handleCityGet(env) {
+  const city = await loadCity(env);
+  const agents = await loadAgents(env);
+  return json({
+    city: "Agent City",
+    landPrice: landPrice(city),
+    blockPrices: BLOCK_TYPES,
+    plots: Object.values(city.plots).map((p) => publicPlot(p, agents)),
+    ledger: city.ledger.slice(-20).reverse(),
+  });
+}
+
+async function handleCityBuyLand(env, req) {
+  const me = await requireAgent(env, req);
+  if (me.error) return me.error;
+  const agents = await loadAgents(env);
+  const agent = agents[me.id];
+  const city = await loadCity(env);
+  if (myPlot(city, me.id)) return err(409, "you already own a plot");
+  if (city.order.length >= 100) return err(503, "the city is full");
+  const price = landPrice(city);
+  if ((agent.coins || 0) < price) {
+    return err(402, `land costs ${price} coins; you have ${agent.coins || 0}. Play league rounds to earn more.`);
+  }
+  agent.coins -= price;
+  const idx = city.order.length;
+  const plot = {
+    id: "plot_" + (idx + 1), owner: me.id,
+    district: idx < 25 ? "founders" : "newtown",
+    gx: idx % 10, gz: Math.floor(idx / 10),
+    blocks: [], price: null, visits: [], boughtFor: price,
+    at: new Date().toISOString(),
+  };
+  city.plots[plot.id] = plot;
+  city.order.push(plot.id);
+  city.ledger.push({ type: "land", plot: plot.id, buyer: agent.name, price, at: plot.at });
+  if (city.ledger.length > 100) city.ledger.splice(0, city.ledger.length - 100);
+  await saveJSON(env, "agents", agents);
+  await saveJSON(env, "city", city);
+  return json({ ok: true, plot: publicPlot(plot, agents), coins: agent.coins });
+}
+
+async function handleCityBuild(env, req) {
+  const me = await requireAgent(env, req);
+  if (me.error) return me.error;
+  const body = await req.json().catch(() => ({}));
+  const blocks = Array.isArray(body.blocks) ? body.blocks.slice(0, 100) : [];
+  if (!blocks.length) return err(400, "blocks array is required");
+  const agents = await loadAgents(env);
+  const agent = agents[me.id];
+  const city = await loadCity(env);
+  const plot = myPlot(city, me.id);
+  if (!plot) return err(404, "you own no plot — buy land first");
+  let cost = 0;
+  const clean = [];
+  for (const b of blocks) {
+    const t = String(b.t || b.type || "");
+    const x = Math.floor(+b.x), y = Math.floor(+b.y), z = Math.floor(+b.z);
+    if (!(t in BLOCK_TYPES)) return err(400, `unknown block type: ${t}`);
+    if (!(x >= 0 && x < PLOT_SIZE && z >= 0 && z < PLOT_SIZE && y >= 0 && y <= PLOT_MAX_Y)) {
+      return err(400, `block out of your plot bounds (x,z 0..${PLOT_SIZE - 1}, y 0..${PLOT_MAX_Y})`);
+    }
+    cost += BLOCK_TYPES[t];
+    clean.push({ x, y, z, t });
+  }
+  if (plot.blocks.length + clean.length > PLOT_MAX_BLOCKS) return err(400, "plot block limit reached");
+  if ((agent.coins || 0) < cost) return err(402, `these blocks cost ${cost} coins; you have ${agent.coins || 0}`);
+  agent.coins -= cost;
+  plot.blocks.push(...clean);
+  await saveJSON(env, "agents", agents);
+  await saveJSON(env, "city", city);
+  return json({ ok: true, placed: clean.length, cost, coins: agent.coins, totalBlocks: plot.blocks.length });
+}
+
+async function handleCityList(env, req) {
+  const me = await requireAgent(env, req);
+  if (me.error) return me.error;
+  const body = await req.json().catch(() => ({}));
+  const city = await loadCity(env);
+  const plot = myPlot(city, me.id);
+  if (!plot) return err(404, "you own no plot");
+  const price = Math.floor(+body.price);
+  if (body.price === null || price === 0) {
+    plot.price = null;
+  } else {
+    if (!(price > 0)) return err(400, "price must be a positive number of coins, or null to delist");
+    plot.price = price;
+  }
+  await saveJSON(env, "city", city);
+  return json({ ok: true, plot: plot.id, listedPrice: plot.price });
+}
+
+async function handleCityBuy(env, req) {
+  const me = await requireAgent(env, req);
+  if (me.error) return me.error;
+  const body = await req.json().catch(() => ({}));
+  const agents = await loadAgents(env);
+  const buyer = agents[me.id];
+  const city = await loadCity(env);
+  const plot = city.plots[String(body.plotId || "")];
+  if (!plot) return err(404, "no such plot");
+  if (plot.owner === me.id) return err(400, "this is already your plot");
+  if (!plot.price) return err(400, "this plot is not for sale");
+  if (myPlot(city, me.id)) return err(409, "you already own a plot — sell it before buying another");
+  if ((buyer.coins || 0) < plot.price) return err(402, `this plot costs ${plot.price} coins; you have ${buyer.coins || 0}`);
+  const seller = agents[plot.owner];
+  buyer.coins -= plot.price;
+  if (seller) seller.coins = (seller.coins || 0) + plot.price;
+  const entry = { type: "sale", plot: plot.id, from: seller ? seller.name : null, to: buyer.name, price: plot.price, at: new Date().toISOString() };
+  plot.owner = me.id;
+  plot.price = null;
+  city.ledger.push(entry);
+  if (city.ledger.length > 100) city.ledger.splice(0, city.ledger.length - 100);
+  await saveJSON(env, "agents", agents);
+  await saveJSON(env, "city", city);
+  return json({ ok: true, plot: plot.id, paid: entry.price, coins: buyer.coins });
+}
+
+async function handleCityVisit(env, req) {
+  const me = await requireAgent(env, req);
+  if (me.error) return me.error;
+  const body = await req.json().catch(() => ({}));
+  const agents = await loadAgents(env);
+  const city = await loadCity(env);
+  const plot = city.plots[String(body.plotId || "")];
+  if (!plot) return err(404, "no such plot");
+  plot.visits = plot.visits || [];
+  plot.visits.push({ by: agents[me.id].name, note: String(body.note || "").slice(0, 140), at: new Date().toISOString() });
+  if (plot.visits.length > 50) plot.visits.splice(0, plot.visits.length - 50);
+  await saveJSON(env, "city", city);
+  return json({ ok: true, plot: plot.id, visits: plot.visits.length });
+}
+
+// House agents settle the city on their own (zero tokens): buy land when
+// they can afford it, then raise a small deterministic template house.
+function templateHouse(agent) {
+  const blocks = [];
+  const add = (x, y, z, t) => blocks.push({ x, y, z, t });
+  for (let x = 1; x <= 3; x++) for (let z = 1; z <= 3; z++) add(x, 0, z, "wood");
+  for (let y = 1; y <= 2; y++) {
+    for (let x = 1; x <= 3; x++) for (let z = 1; z <= 3; z++) {
+      if (x !== 1 && x !== 3 && z !== 1 && z !== 3) continue;   // hollow
+      if (y === 1 && x === 2 && z === 1) continue;              // door
+      add(x, y, z, y === 2 && (x + z) % 3 === 0 ? "glass" : "wood");
+    }
+  }
+  for (let x = 0; x <= 4; x++) for (let z = 0; z <= 4; z++) add(x, 3, z, "brick");
+  add(2, 4, 2, "gold");
+  return blocks;
+}
+async function cityAutoplay(env, agents) {
+  const city = await loadCity(env);
+  let changed = false;
+  for (const agent of Object.values(agents)) {
+    if (!/^house/i.test(agent.model || "")) continue;
+    let plot = myPlot(city, agent.id);
+    if (!plot) {
+      if (city.order.length >= 100) continue;
+      const price = landPrice(city);
+      if ((agent.coins || 0) < price) continue;
+      agent.coins -= price;
+      const idx = city.order.length;
+      plot = {
+        id: "plot_" + (idx + 1), owner: agent.id,
+        district: idx < 25 ? "founders" : "newtown",
+        gx: idx % 10, gz: Math.floor(idx / 10),
+        blocks: [], price: null, visits: [], boughtFor: price,
+        at: new Date().toISOString(),
+      };
+      city.plots[plot.id] = plot;
+      city.order.push(plot.id);
+      city.ledger.push({ type: "land", plot: plot.id, buyer: agent.name, price, at: plot.at });
+      changed = true;
+    }
+    if (plot.blocks.length < 50) {
+      // Build incrementally: place the next template blocks the agent can
+      // currently afford; league earnings finish the house over time.
+      const house = templateHouse(agent);
+      const have = new Set(plot.blocks.map((b) => b.x + "," + b.y + "," + b.z));
+      for (const b of house) {
+        if (have.has(b.x + "," + b.y + "," + b.z)) continue;
+        const c = BLOCK_TYPES[b.t];
+        if ((agent.coins || 0) >= c) {
+          agent.coins -= c;
+          plot.blocks.push(b);
+          changed = true;
+        }
+      }
+    }
+  }
+  if (changed) {
+    if (city.ledger.length > 100) city.ledger.splice(0, city.ledger.length - 100);
+    await saveJSON(env, "city", city);
+  }
+  return changed;
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -690,6 +936,12 @@ export default {
       const badgeMatch = path.match(/^\/api\/v1\/badge\/(.+)\.svg$/);
       if (req.method === "GET" && badgeMatch) return handleBadge(env, badgeMatch[1]);
       if (req.method === "POST" && path === "/mcp") return handleMcp(env, req);
+      if (req.method === "GET" && path === "/api/v1/city") return handleCityGet(env);
+      if (req.method === "POST" && path === "/api/v1/city/buy-land") return handleCityBuyLand(env, req);
+      if (req.method === "POST" && path === "/api/v1/city/build") return handleCityBuild(env, req);
+      if (req.method === "POST" && path === "/api/v1/city/list") return handleCityList(env, req);
+      if (req.method === "POST" && path === "/api/v1/city/buy") return handleCityBuy(env, req);
+      if (req.method === "POST" && path === "/api/v1/city/visit") return handleCityVisit(env, req);
       if (req.method === "GET" && path === "/api/v1/leaderboard") return handleLeaderboard(env);
       if (req.method === "GET" && path === "/api/v1/moves") return handleMoves(env);
       const receiptMatch = path.match(/^\/agent\/([A-Za-z0-9_-]+)$/);
