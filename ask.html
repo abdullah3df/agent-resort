@@ -96,8 +96,7 @@
     return d;
   }
 
-  // Fixed greeting — no API call.
-  addMsg("agent", "DeepSeek", "أهلاً عبدالله، أنا وكيل DeepSeek. عطيني مهمة: كتابة، ترجمة، تلخيص، تحليل…");
+  // No greeting message — the chat starts empty by the owner's instruction.
 
   // Example chips only fill the input — they never send.
   var chips = document.getElementById("chips").getElementsByTagName("button");
