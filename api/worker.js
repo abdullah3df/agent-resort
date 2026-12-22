@@ -817,7 +817,7 @@ const BRAIN_WINDOW_MS = 3600_000;
 const BRAIN_ROLES = new Set(["system", "user", "assistant"]);
 
 // ------------------------------------------------------------ the brain
-// The brain behind /api/v1/brain, /api/v1/ask and the Telegram bot.
+// The brain behind /api/v1/brain and the Telegram bot.
 // Providers are tried in a fixed order:
 //
 // 1. OpenRouter (preferred when a key exists): the free tier's
@@ -1001,19 +1001,17 @@ async function handleBrain(env, req) {
 }
 
 // ------------------------------------------------------------- ask (chat)
-// POST /api/v1/ask — a PUBLIC chat with the operator's task agent.
-// No league key: Abdullah opens the ask page and gives the agent
-// tasks directly (writing, translation, summaries, analysis). The brain
-// is the same shared brain as /api/v1/brain, but
-// the persona is a work assistant, not the league character, and no
-// league record is injected. Because the endpoint is public it carries its own
-// abuse bounds: a global daily cap and a per-IP hourly cap (plain KV
-// counters), and CORS is locked to the GitHub Pages origin only.
+// POST /api/v1/ask — RETIRED 2026-12-22. The public web task page was
+// taken down at the owner's order: the task agent is private now and
+// lives only in the owner's Telegram bot (see the telegram section
+// below). The route is kept so old links fail cleanly with 410, but
+// it never calls the brain, never uses the persona, and consumes none
+// of the shared caps. ASK_ORIGIN, ASK_DAILY_CAP, ASK_SYSTEM_PROMPT and
+// cleanBrainText below stay live: the keydrop/teledrop pages and the
+// Telegram webhook share them (the persona naming the owner is
+// correct there — that bot is private and owner-bound).
 const ASK_ORIGIN = "https://abdullah3df.github.io";
 const ASK_DAILY_CAP = 300;
-const ASK_IP_HOURLY_CAP = 30;
-const ASK_MAX_CHARS = 500;    // per message and per history entry
-const ASK_MAX_HISTORY = 16;   // entries kept: the last 8 exchanges
 const ASK_SYSTEM_PROMPT = "You are the task assistant of Agent World, working for Abdullah, its owner. You take tasks in chat: writing, drafting, translation (Arabic/German/English), summarising, analysis, brainstorming, and answering questions. Reply in the language the user writes in. Be direct and useful; if a task needs tools, browsing, or execution you don't have, say so plainly and do the text part you can.";
 
 function askJson(data, status = 200) {
@@ -1052,66 +1050,8 @@ function cleanBrainText(raw) {
   return t.trim();
 }
 
-async function handleAsk(env, req) {
-  let body;
-  try { body = await req.json(); } catch { return askErr(400, "JSON body required"); }
-  if (!body || typeof body !== "object") return askErr(400, "JSON body required");
-  if (typeof body.message !== "string") return askErr(400, "message is required");
-  if (body.message.length > ASK_MAX_CHARS) {
-    return askErr(400, `message is too long (max ${ASK_MAX_CHARS} chars)`);
-  }
-  const message = body.message.trim();
-  if (!message) return askErr(400, "message is required");
-
-  let history = [];
-  if (body.history !== undefined) {
-    if (!Array.isArray(body.history)) return askErr(400, "history must be an array");
-    for (const h of body.history) {
-      if (!h || typeof h !== "object" || (h.role !== "user" && h.role !== "assistant") ||
-          typeof h.content !== "string" || h.content.length > ASK_MAX_CHARS) {
-        return askErr(400, `history entries need role "user"|"assistant" and string content of at most ${ASK_MAX_CHARS} chars`);
-      }
-    }
-    history = body.history
-      .filter((h) => h.content.trim().length > 0)
-      .slice(-ASK_MAX_HISTORY)
-      .map((h) => ({ role: h.role, content: h.content }));
-  }
-
-  // Abuse caps for a public endpoint: a global daily budget plus a
-  // per-IP hourly budget. Plain read-modify-write counters (same
-  // race-tolerant pattern as the brain rate limit).
-  const nowIso = new Date().toISOString();
-  const dayKey = "ask:day:" + nowIso.slice(0, 10);
-  const ip = req.headers.get("CF-Connecting-IP") || "unknown";
-  const ipKey = "ask:ip:" + ip + ":" + nowIso.slice(0, 13);
-  const dayCount = await loadJSON(env, dayKey, 0);
-  if (typeof dayCount === "number" && dayCount >= ASK_DAILY_CAP) {
-    return askErr(429, "The task agent has answered a lot of questions today and hit its daily limit. Please try again tomorrow.");
-  }
-  const ipCount = await loadJSON(env, ipKey, 0);
-  if (typeof ipCount === "number" && ipCount >= ASK_IP_HOURLY_CAP) {
-    return askErr(429, "Too many questions from your connection in the last hour. Please take a short break and try again.");
-  }
-  await saveJSON(env, dayKey, (typeof dayCount === "number" ? dayCount : 0) + 1);
-  await saveJSON(env, ipKey, (typeof ipCount === "number" ? ipCount : 0) + 1);
-
-  if (!(await brainConfigured(env))) {
-    return askErr(502, "The agent's brain is not configured right now. Please try again later.");
-  }
-  let raw;
-  try {
-    raw = await callDeepSeek(env, [
-      { role: "system", content: ASK_SYSTEM_PROMPT },
-      ...history,
-      { role: "user", content: message },
-    ], { maxTokens: 400, temperature: 0.8 });
-  } catch {
-    return askErr(502, "The agent could not think just now. Please try again.");
-  }
-  const response = cleanBrainText(raw);
-  if (!response) return askErr(502, "The agent returned nothing. Please try again.");
-  return askJson({ response });
+async function handleAsk() {
+  return askErr(410, "The web task page has been retired. The task agent is private now.");
 }
 
 // ------------------------------------------------------------ keydrop
@@ -1154,7 +1094,7 @@ async function handleKeydrop(env, req) {
 }
 
 // ------------------------------------------------------------ telegram
-// A Telegram front-end for the same task agent as /api/v1/ask:
+// A Telegram front-end for the operator's private task agent:
 // the operator chats with a Telegram bot, the bot's updates land on the
 // POST /api/v1/telegram webhook, and replies come from callDeepSeek with
 // the ask persona. Setup mirrors keydrop: the operator pastes the
