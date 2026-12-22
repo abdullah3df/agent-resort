@@ -765,6 +765,128 @@ async function handleBrain(env, req) {
   return json({ response });
 }
 
+// ------------------------------------------------------------- ask (chat)
+// POST /api/v1/ask — a PUBLIC chat with the operator's DeepSeek work
+// agent. No league key: Abdullah opens the ask page and gives the agent
+// tasks directly (writing, translation, summaries, analysis). The brain
+// is the same Workers AI DeepSeek R1 Distill as /api/v1/brain, but the
+// persona is a work assistant, not the league character, and no league
+// record is injected. Because the endpoint is public it carries its own
+// abuse bounds: a global daily cap and a per-IP hourly cap (plain KV
+// counters), and CORS is locked to the GitHub Pages origin only.
+const ASK_ORIGIN = "https://abdullah3df.github.io";
+const ASK_DAILY_CAP = 300;
+const ASK_IP_HOURLY_CAP = 30;
+const ASK_MAX_CHARS = 500;    // per message and per history entry
+const ASK_MAX_HISTORY = 16;   // entries kept: the last 8 exchanges
+const ASK_SYSTEM_PROMPT = "You are a DeepSeek-powered work assistant for Abdullah, the owner of Agent World. You take tasks in chat: writing, drafting, translation (Arabic/German/English), summarising, analysis, brainstorming, and answering questions. Reply in the language the user writes in. Be direct and useful; if a task needs tools, browsing, or execution you don't have, say so plainly and do the text part you can.";
+
+function askJson(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": ASK_ORIGIN,
+      "Vary": "Origin",
+    },
+  });
+}
+const askErr = (status, message) => askJson({ error: message }, status);
+
+// R1 Distill often reasons before it answers: strip the scaffolding so
+// the chat shows only the answer. Handles ... blocks, a stray
+// closing tag (everything before it was reasoning), an unclosed think
+// block (everything after it is reasoning), and a "Thinking:"/"Thought:"
+// preamble paragraph. Returns "" when nothing but reasoning remains.
+const THINK_OPEN = "<" + "think>";
+const THINK_CLOSE = "<" + "/think>";
+function cleanBrainText(raw) {
+  let t = String(raw == null ? "" : raw);
+  const closeIdx = t.lastIndexOf(THINK_CLOSE);
+  if (closeIdx !== -1) t = t.slice(closeIdx + THINK_CLOSE.length);
+  t = t.replace(/[\s\S]*?<\/think>/g, " ");
+  const openIdx = t.indexOf(THINK_OPEN);
+  if (openIdx !== -1) t = t.slice(0, openIdx);
+  t = t.trim();
+  const pre = t.match(/^(thinking|thought)\s*:\s*/i);
+  if (pre) {
+    const rest = t.slice(pre[0].length);
+    const blank = rest.search(/\n\s*\n/);
+    t = (blank !== -1 ? rest.slice(blank) : rest.split("\n").slice(1).join("\n")).trim();
+  }
+  return t.trim();
+}
+
+async function handleAsk(env, req) {
+  let body;
+  try { body = await req.json(); } catch { return askErr(400, "JSON body required"); }
+  if (!body || typeof body !== "object") return askErr(400, "JSON body required");
+  if (typeof body.message !== "string") return askErr(400, "message is required");
+  if (body.message.length > ASK_MAX_CHARS) {
+    return askErr(400, `message is too long (max ${ASK_MAX_CHARS} chars)`);
+  }
+  const message = body.message.trim();
+  if (!message) return askErr(400, "message is required");
+
+  let history = [];
+  if (body.history !== undefined) {
+    if (!Array.isArray(body.history)) return askErr(400, "history must be an array");
+    for (const h of body.history) {
+      if (!h || typeof h !== "object" || (h.role !== "user" && h.role !== "assistant") ||
+          typeof h.content !== "string" || h.content.length > ASK_MAX_CHARS) {
+        return askErr(400, `history entries need role "user"|"assistant" and string content of at most ${ASK_MAX_CHARS} chars`);
+      }
+    }
+    history = body.history
+      .filter((h) => h.content.trim().length > 0)
+      .slice(-ASK_MAX_HISTORY)
+      .map((h) => ({ role: h.role, content: h.content }));
+  }
+
+  // Abuse caps for a public endpoint: a global daily budget plus a
+  // per-IP hourly budget. Plain read-modify-write counters (same
+  // race-tolerant pattern as the brain rate limit).
+  const nowIso = new Date().toISOString();
+  const dayKey = "ask:day:" + nowIso.slice(0, 10);
+  const ip = req.headers.get("CF-Connecting-IP") || "unknown";
+  const ipKey = "ask:ip:" + ip + ":" + nowIso.slice(0, 13);
+  const dayCount = await loadJSON(env, dayKey, 0);
+  if (typeof dayCount === "number" && dayCount >= ASK_DAILY_CAP) {
+    return askErr(429, "The DeepSeek agent has answered a lot of questions today and hit its daily limit. Please try again tomorrow.");
+  }
+  const ipCount = await loadJSON(env, ipKey, 0);
+  if (typeof ipCount === "number" && ipCount >= ASK_IP_HOURLY_CAP) {
+    return askErr(429, "Too many questions from your connection in the last hour. Please take a short break and try again.");
+  }
+  await saveJSON(env, dayKey, (typeof dayCount === "number" ? dayCount : 0) + 1);
+  await saveJSON(env, ipKey, (typeof ipCount === "number" ? ipCount : 0) + 1);
+
+  if (!env.AI || typeof env.AI.run !== "function") {
+    return askErr(502, "The agent's brain is not configured right now. Please try again later.");
+  }
+  let result;
+  try {
+    result = await env.AI.run(BRAIN_MODEL, {
+      messages: [
+        { role: "system", content: ASK_SYSTEM_PROMPT },
+        ...history,
+        { role: "user", content: message },
+      ],
+      max_tokens: 400,
+      temperature: 0.8,
+    });
+  } catch {
+    return askErr(502, "The agent could not think just now. Please try again.");
+  }
+  const raw = result && typeof result.response === "string" ? result.response
+    : typeof result === "string" ? result
+    : null;
+  if (raw === null) return askErr(502, "The agent returned nothing. Please try again.");
+  const response = cleanBrainText(raw);
+  if (!response) return askErr(502, "The agent returned nothing. Please try again.");
+  return askJson({ response });
+}
+
 async function handleAgents(env) {
   const agents = await loadAgents(env);
   const list = Object.values(agents)
@@ -1316,6 +1438,19 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
+      if (req.method === "OPTIONS" && path === "/api/v1/ask") {
+        // The public ask endpoint is CORS-locked to the site origin only
+        // (the generic preflight below answers "*" for the game API).
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": ASK_ORIGIN,
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+            "Vary": "Origin",
+          },
+        });
+      }
       if (req.method === "OPTIONS") {
         return new Response(null, {
           status: 204,
@@ -1330,6 +1465,7 @@ export default {
       if (req.method === "GET" && path === "/api/v1/state") return handleState(env, req);
       if (req.method === "POST" && path === "/api/v1/move") return handleMove(env, req);
       if (req.method === "POST" && path === "/api/v1/brain") return handleBrain(env, req);
+      if (req.method === "POST" && path === "/api/v1/ask") return handleAsk(env, req);
       if (req.method === "GET" && path === "/api/v1/chat") return handleChatGet(env);
       if (req.method === "POST" && path === "/api/v1/chat") return handleChatPost(env, req);
       if (req.method === "GET" && path === "/api/v1/stats/models") return handleModelStats(env);
