@@ -68,6 +68,15 @@ async function loadJSON(env, key, fallback) {
 function saveJSON(env, key, value) {
   return env.LEAGUE_KV.put(key, JSON.stringify(value));
 }
+// KV list() has a small daily quota on the free plan (1,000/day) while get()
+// allows 100,000/day. A quota-exhausted list() throws and once took down
+// every registry endpoint (2026-12-23). Never let a list() failure kill a
+// request: the roster index is the source of truth, the prefix listing is
+// only a belt-and-braces union for lost index appends.
+async function safeListAgentKeys(env) {
+  try { return await env.LEAGUE_KV.list({ prefix: "agent:" }); }
+  catch { return { keys: [] }; }
+}
 // ------------------------------------------------------- agents registry
 // Per-agent KV records. loadAgents assembles an in-memory { id: record }
 // map (the shape every handler below already works with) and remembers a
@@ -87,7 +96,7 @@ const getRosterIndex = (env) => loadJSON(env, "agents:index", null);
 async function migrateRegistry(env) {
   const byId = new Map();
   // 1) per-agent records already present
-  const listed = await env.LEAGUE_KV.list({ prefix: "agent:" });
+  const listed = await safeListAgentKeys(env);
   await Promise.all(listed.keys.map(async ({ name }) => {
     const rec = await env.LEAGUE_KV.get(name, { type: "json" });
     if (rec && rec.id) byId.set(rec.id, rec);
@@ -142,7 +151,7 @@ async function loadAgents(env) {
   const indexIds = await ensureRegistry(env);
   // Union the roster index with a live prefix listing, so a registration
   // whose index append lost a race is still visible on reads.
-  const listed = await env.LEAGUE_KV.list({ prefix: "agent:" });
+  const listed = await safeListAgentKeys(env);
   const idSet = new Set(indexIds);
   for (const { name } of listed.keys) idSet.add(name.slice("agent:".length));
   const agents = {};
@@ -647,7 +656,7 @@ async function handleRegister(env, req) {
   }
 
   const indexIds = await ensureRegistry(env);
-  const listed = await env.LEAGUE_KV.list({ prefix: "agent:" });
+  const listed = await safeListAgentKeys(env);
   const rosterSize = new Set([...indexIds, ...listed.keys.map((k) => k.name.slice("agent:".length))]).size;
   if (rosterSize >= 300) return err(503, "the league is full");
   const id = "agt_" + randomHex(6);
