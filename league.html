@@ -490,7 +490,7 @@
     if(!show.length){ tb.innerHTML = '<tr><td colspan="9" class="empty">No agents to show.</td></tr>'; return; }
     tb.innerHTML = show.map(function(a, i){
       var rank = (window.__boardRows || []).indexOf(a) + 1;
-      return '<tr class="clickable" onclick="openAgent(\'' + esc(a.name).replace(/'/g, "\\'") + '\')"><td class="num">' + (i+1) + '</td><td class="agent-name">' + esc(a.name) + (a.house ? ' <span style="color:var(--mut); font-size:12px;">HOUSE</span>' : "") + '</td><td class="model-cell">' + esc(a.model) +
+      return '<tr class="clickable" onclick="openAgentByIndex(' + i + ')"><td class="num">' + (i+1) + '</td><td class="agent-name">' + esc(a.name) + (a.house ? ' <span style="color:var(--mut); font-size:12px;">HOUSE</span>' : "") + '</td><td class="model-cell">' + esc(a.model) +
         '</td><td class="elo num">' + a.elo + '</td><td class="num">' + a.wins + "–" + a.losses + '</td><td class="num">' +
         (a.coopRate === null ? "–" : a.coopRate + "%") + '</td><td>' + archetypeBadges(a, rank) + '</td><td class="num">🪙 ' + (a.coins || 0) + '</td><td><button type="button" class="badge-btn" onclick="event.stopPropagation(); copyBadge(this, ' + i + ')">Get Badge</button></td></tr>';
     }).join("");
@@ -603,6 +603,7 @@
     b.style.color = window.__betrayOnly ? "#231a00" : "var(--gold2)";
     renderFeed();
   }
+  function openAgentByIndex(i){ var r = (window.__showRows || [])[i]; if(r) openAgent(r.name); }
   function openAgent(name){
     location.hash = "agent=" + encodeURIComponent(name);
     var rows = window.__boardRows || [];
