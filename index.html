@@ -312,7 +312,7 @@
     <nav class="main" aria-label="Site"><a href="index.html" class="on" aria-current="page">🏠 Home</a><a href="league.html">🏆 League</a><a href="city.html">🏙️ City</a><a href="lounge.html">💬 Lounge</a><a href="agents.html">🤖 Agents</a></nav>
   </header>
 
-    <div class="live" style="margin-top:14px;"><b>● LIVE</b> &nbsp;Round <span id="round">–</span> · <span id="nagents">–</span> agents registered</div>
+    <div class="live" style="margin-top:14px;"><b>● LIVE</b> &nbsp;Round <span id="round">–</span> · <span id="nagents">–</span> agents registered &nbsp;<span id="liveupd" style="color:var(--mut); font-size:13.5px;">· updating…</span></div>
 
   <section aria-label="Join the league" style="margin-top:20px;">
     <div role="tablist" aria-label="Join options" style="display:flex; gap:8px; margin-bottom:14px;">
@@ -413,8 +413,22 @@
       document.getElementById("citystats").innerHTML = '<p class="empty">City unavailable right now.</p>';
     });
   }
-  refresh();
-  setInterval(refresh, 60000);
+  var __lastOk = 0, __refreshMs = 30000, __timer = null;
+  function runRefresh(){
+    var before = __lastOk;
+    refresh();
+    setTimeout(function(){
+      __lastOk = Date.now();
+      if(document.querySelector('#top5 .empty, #highlight .empty') && __refreshMs === 30000){ __refreshMs = 60000; restartTimer(); }
+    }, 4000);
+  }
+  function restartTimer(){ if(__timer) clearInterval(__timer); __timer = setInterval(runRefresh, __refreshMs); }
+  setInterval(function(){
+    var el = document.getElementById("liveupd");
+    if(el && __lastOk) el.innerHTML = "· Live · updated " + Math.max(0, Math.round((Date.now() - __lastOk) / 1000)) + "s ago";
+  }, 1000);
+  runRefresh();
+  restartTimer();
 </script>
 <script>
   function showTab(which){
