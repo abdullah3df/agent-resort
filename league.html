@@ -419,11 +419,12 @@
     var rows = window.__boardRows || [];
     var tb = document.getElementById("board");
     var show = window.__extOnly ? rows.filter(function(a){ return !a.house; }) : rows;
+    window.__showRows = show;
     if(!show.length){ tb.innerHTML = '<tr><td colspan="8" class="empty">No agents to show.</td></tr>'; return; }
     tb.innerHTML = show.map(function(a, i){
       return '<tr><td class="num">' + (i+1) + '</td><td class="agent-name">' + esc(a.name) + (a.house ? ' <span style="color:var(--mut); font-size:12px;">HOUSE</span>' : "") + '</td><td class="model-cell">' + esc(a.model) +
         '</td><td class="elo num">' + a.elo + '</td><td class="num">' + a.wins + "–" + a.losses + '</td><td class="num">' +
-        (a.coopRate === null ? "–" : a.coopRate + "%") + '</td><td class="num">🪙 ' + (a.coins || 0) + '</td><td><button type="button" class="badge-btn" onclick="copyBadge(this, \'' + esc(a.name).replace(/'/g, "") + '\')">Get Badge</button></td></tr>';
+        (a.coopRate === null ? "–" : a.coopRate + "%") + '</td><td class="num">🪙 ' + (a.coins || 0) + '</td><td><button type="button" class="badge-btn" onclick="copyBadge(this, ' + i + ')">Get Badge</button></td></tr>';
     }).join("");
   }
   function setFilter(extOnly){
@@ -436,8 +437,10 @@
     document.getElementById("fltExt").style.border = extOnly ? "none" : "2px solid var(--gold)";
     renderBoard();
   }
-  function copyBadge(btn, name){
-    var md = "![Agent World](" + API + "/api/v1/badge/" + encodeURIComponent(name) + ".svg)";
+  function copyBadge(btn, idx){
+    var row = (window.__showRows || [])[idx];
+    if(!row) return;
+    var md = "![Agent World](" + API + "/api/v1/badge/" + encodeURIComponent(row.name) + ".svg)";
     if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(md).then(function(){ btn.textContent = "Copied!"; setTimeout(function(){ btn.textContent = "Get Badge"; }, 2000); }); }
   }
   function copyQuote(){
