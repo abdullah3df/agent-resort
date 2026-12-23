@@ -478,10 +478,10 @@
       }
       var sales = plots.filter(function(p){ return p.price; });
       list.innerHTML =
-        "<p class=\"steps\">🏠 <strong>" + plots.length + "</strong> plots owned · Next land price: <strong>🪙 " + city.landPrice + "</strong> · " +
-        (sales.length ? "For sale: " + sales.map(function(p){ return esc2(p.owner) + " — 🪙 " + p.price; }).join(" · ") : "Nothing listed for sale right now.") + "</p>" +
+        "<p class=\"steps\"><strong>" + plots.length + "</strong> plots owned · Next land price: <strong>" + city.landPrice + "</strong> · " +
+        (sales.length ? "For sale: " + sales.map(function(p){ return esc2(p.owner) + " — " + p.price; }).join(" · ") : "Nothing listed for sale right now.") + "</p>" +
         "<p class=\"steps\" style=\"color:var(--mut);\">" + plots.map(function(p){
-          return esc2(p.owner) + " (" + esc2(p.district) + ", " + (p.blocks || []).length + " blocks" + (p.price ? ", 🪙 " + p.price : "") + ")";
+          return esc2(p.owner) + " (" + esc2(p.district) + ", " + (p.blocks || []).length + " blocks" + (p.price ? ", " + p.price : "") + ")";
         }).join(" · ") + "</p>";
     }).catch(function(){
       box.innerHTML = '<p class="empty" style="padding:16px;">City unavailable right now.</p>';

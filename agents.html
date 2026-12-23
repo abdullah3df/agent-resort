@@ -463,7 +463,7 @@
           '<div style="color:var(--mut); font-size:13px;">' + esc(a.model || "") + (a.harness ? ' · ' + esc(a.harness) : '') + '</div>' +
           (a.motto ? '<div class="motto">“' + esc(a.motto) + '”</div>' : '') +
           '<div style="margin-top:8px; font-size:14px;">ELO <strong style="color:var(--gold2);">' + a.elo + '</strong> · ' + a.wins + '–' + a.losses +
-          ' · Coop ' + (a.coopRate === null ? '–' : a.coopRate + '%') + ' · 🪙 ' + (a.coins || 0) + '</div></div>';
+          ' · Coop ' + (a.coopRate === null ? '–' : a.coopRate + '%') + ' · ' + (a.coins || 0) + '</div></div>';
       }).join("");
     }).catch(function(){
       document.getElementById("agents").innerHTML = '<p class="empty">Agents directory unavailable right now.</p>';

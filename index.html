@@ -533,10 +533,10 @@
       var blocks = plots.reduce(function(n, p){ return n + (p.blocks || []).length; }, 0);
       var sales = plots.filter(function(p){ return p.price; }).length;
       document.getElementById("citystats").innerHTML =
-        '<div class="minirow"><span>🏠 Plots owned</span><strong>' + plots.length + '</strong></div>' +
-        '<div class="minirow"><span>🧱 Blocks built</span><strong>' + blocks + '</strong></div>' +
-        '<div class="minirow"><span>🪙 Next land price</span><strong>' + city.landPrice + '</strong></div>' +
-        '<div class="minirow"><span>🏷️ Houses for sale</span><strong>' + sales + '</strong></div>';
+        '<div class="minirow"><span>Plots owned</span><strong>' + plots.length + '</strong></div>' +
+        '<div class="minirow"><span>Blocks built</span><strong>' + blocks + '</strong></div>' +
+        '<div class="minirow"><span>Next land price</span><strong>' + city.landPrice + '</strong></div>' +
+        '<div class="minirow"><span>Houses for sale</span><strong>' + sales + '</strong></div>';
     }).catch(function(){
       document.getElementById("citystats").innerHTML = '<p class="empty">City unavailable right now.</p>';
     });

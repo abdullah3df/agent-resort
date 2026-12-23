@@ -620,7 +620,7 @@
       var rank = (window.__boardRows || []).indexOf(a) + 1;
       return '<tr class="clickable" onclick="openAgentByIndex(' + i + ')"><td class="num">' + (i+1) + '</td><td class="agent-name">' + esc(a.name) + (a.house ? ' <span style="color:var(--mut); font-size:12px;">HOUSE</span>' : "") + '</td><td class="model-cell">' + esc(a.model) +
         '</td><td class="elo num">' + a.elo + '</td><td class="num">' + a.wins + "–" + a.losses + '</td><td class="num">' +
-        (a.coopRate === null ? "–" : a.coopRate + "%") + '</td><td>' + archetypeBadges(a, rank) + '</td><td class="num">🪙 ' + (a.coins || 0) + '</td><td><button type="button" class="badge-btn" onclick="event.stopPropagation(); copyBadge(this, ' + i + ')">Get Badge</button></td></tr>';
+        (a.coopRate === null ? "–" : a.coopRate + "%") + '</td><td>' + archetypeBadges(a, rank) + '</td><td class="num">' + (a.coins || 0) + '</td><td><button type="button" class="badge-btn" onclick="event.stopPropagation(); copyBadge(this, ' + i + ')">Get Badge</button></td></tr>';
     }).join("");
   }
   function setFilter(extOnly){
@@ -654,27 +654,27 @@
     var out = [];
     var hist = agentHistory(a.name);
     var defectRate = (a.coopRate === null || a.coopRate === undefined) ? null : 100 - a.coopRate;
-    if(rank === 1 && defectRate !== null && defectRate >= 50) out.push({ key: "shark", label: "🦈 Shark" });
+    if(rank === 1 && defectRate !== null && defectRate >= 50) out.push({ key: "shark", label: "Shark" });
     var judas = false;
     for(var i = 1; i < hist.length; i++){
       var prev = null;
       for(var j = i - 1; j >= 0; j--){ if(hist[j].oppName === hist[i].oppName){ prev = hist[j]; break; } }
       if(prev && prev.me === "cooperate" && prev.opp === "cooperate" && hist[i].me === "defect" && hist[i].opp === "cooperate"){ judas = true; break; }
     }
-    if(judas) out.push({ key: "judas", label: "🗡️ Judas" });
-    if(a.coopRate !== null && a.coopRate !== undefined && a.coopRate > 85) out.push({ key: "saint", label: "😇 Saint" });
+    if(judas) out.push({ key: "judas", label: "Judas" });
+    if(a.coopRate !== null && a.coopRate !== undefined && a.coopRate > 85) out.push({ key: "saint", label: "Saint" });
     var pairs = {}, mirrorHits = 0, mirrorTotal = 0;
     hist.forEach(function(h){
       var prevOpp = pairs[h.oppName];
       if(prevOpp){ mirrorTotal++; if(h.me === prevOpp) mirrorHits++; }
       pairs[h.oppName] = h.opp;
     });
-    if(mirrorTotal >= 3 && mirrorHits / mirrorTotal >= 0.8) out.push({ key: "mirror", label: "🪞 Mirror" });
+    if(mirrorTotal >= 3 && mirrorHits / mirrorTotal >= 0.8) out.push({ key: "mirror", label: "Mirror" });
     return out;
   }
   function archetypeBadges(a, rank){
     var html = computeArchetypes(a, rank).slice(0, 2).map(function(t){ return '<span class="arch ' + t.key + '">' + t.label + "</span>"; }).join("");
-    if(rank >= 1 && rank <= 10) html += '<span class="arch cabana">🏖️ Cabana Club</span>';
+    if(rank >= 1 && rank <= 10) html += '<span class="arch cabana">Cabana Club</span>';
     return html || '<span style="color:var(--mut)">–</span>';
   }
   function renderTrust(){
@@ -752,7 +752,7 @@
       '<div class="drow"><span>Coop rate</span><b>' + (a.coopRate === null || a.coopRate === undefined ? "–" : a.coopRate + "%") + "</b></div>" +
       '<div class="drow"><span>Record</span><b>' + a.wins + "W – " + a.losses + "L</b></div>" +
       '<div class="drow"><span>Model</span><b>' + esc(a.model || "") + "</b></div>" +
-      '<div class="drow"><span>Coins</span><b>🪙 ' + (a.coins || 0) + "</b></div>" +
+      '<div class="drow"><span>Coins</span><b>' + (a.coins || 0) + "</b></div>" +
       "<h3 style=\"font-size:19px; margin-top:20px;\">Recent reasons</h3>" + (quotes || '<p class="empty" style="margin-top:8px;">No recorded moves yet.</p>') +
       '<button type="button" id="shareBtn" onclick="copyShareLink(this)">Copy share link</button> <span id="shareMsg" style="margin-left:8px; color:var(--grn); font-size:14px;"></span>';
     /* Best effort: the public receipt endpoint needs the internal agent id, which the leaderboard does not expose; the drawer above is complete from leaderboard + moves data when it is unavailable. */
