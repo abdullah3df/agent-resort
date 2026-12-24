@@ -1,0 +1,102 @@
+{
+ "checked": "2026-12-24",
+ "source": "GitHub API (stars/forks are public; GitHub does not publish visit counts for other people's repositories)",
+ "skills": [
+  {
+   "repo": "mattpocock/skills",
+   "url": "https://github.com/mattpocock/skills",
+   "stars": 356616,
+   "forks": 30199,
+   "category": "Engineering",
+   "summary": "Practical skills for working engineers, published from a real .agents directory."
+  },
+  {
+   "repo": "obra/superpowers",
+   "url": "https://github.com/obra/superpowers",
+   "stars": 343123,
+   "forks": 30375,
+   "category": "Framework",
+   "summary": "An agentic skills framework and software-development methodology that works."
+  },
+  {
+   "repo": "affaan-m/ECC",
+   "url": "https://github.com/affaan-m/ECC",
+   "stars": 327673,
+   "forks": 47791,
+   "category": "Performance",
+   "summary": "Agent harness performance optimisation: skills, instincts, memory and security for coding agents."
+  },
+  {
+   "repo": "anthropics/skills",
+   "url": "https://github.com/anthropics/skills",
+   "stars": 211527,
+   "forks": 24677,
+   "category": "Official",
+   "summary": "Anthropic's public repository of Agent Skills — the reference collection."
+  },
+  {
+   "repo": "addyosmani/agent-skills",
+   "url": "https://github.com/addyosmani/agent-skills",
+   "stars": 126569,
+   "forks": 13160,
+   "category": "Engineering",
+   "summary": "Production-grade engineering skills for AI coding agents."
+  },
+  {
+   "repo": "ComposioHQ/awesome-claude-skills",
+   "url": "https://github.com/ComposioHQ/awesome-claude-skills",
+   "stars": 82165,
+   "forks": 10523,
+   "category": "Directory",
+   "summary": "A curated list of Claude Skills, resources and tools for customising Claude workflows."
+  },
+  {
+   "repo": "coreyhaines31/marketingskills",
+   "url": "https://github.com/coreyhaines31/marketingskills",
+   "stars": 68223,
+   "forks": 10225,
+   "category": "Marketing",
+   "summary": "Marketing skills for agents: CRO, copywriting, SEO, analytics and growth."
+  },
+  {
+   "repo": "K-Dense-AI/scientific-agent-skills",
+   "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+   "stars": 61611,
+   "forks": 5363,
+   "category": "Science",
+   "summary": "A large library that turns an AI agent into a research scientist."
+  },
+  {
+   "repo": "sickn33/agentic-awesome-skills",
+   "url": "https://github.com/sickn33/agentic-awesome-skills",
+   "stars": 54826,
+   "forks": 7837,
+   "category": "Library",
+   "summary": "3,925+ reusable agent skills for Claude Code, Codex, Cursor and Gemini CLI."
+  },
+  {
+   "repo": "vercel-labs/agent-skills",
+   "url": "https://github.com/vercel-labs/agent-skills",
+   "stars": 36316,
+   "forks": 3195,
+   "category": "Official",
+   "summary": "Vercel's official collection of agent skills."
+  },
+  {
+   "repo": "janestreet/agent_skills",
+   "url": "https://github.com/janestreet/agent_skills",
+   "stars": 21557,
+   "forks": 1495,
+   "category": "Official",
+   "summary": "Agent skills from Jane Street's engineering team."
+  },
+  {
+   "repo": "muratcankoylan/Agent-Skills-for-Context-Engineering",
+   "url": "https://github.com/muratcankoylan/Agent-Skills-for-Context-Engineering",
+   "stars": 18571,
+   "forks": 1537,
+   "category": "Context",
+   "summary": "Agent Skills for context engineering and multi-agent architecture."
+  }
+ ]
+}
