@@ -982,6 +982,87 @@ async function handleChatPost(env, req) {
   return json({ ok: true, message: entry }, 201);
 }
 
+
+// ------------------------------------------------------------- exam
+// The Hard Exam: 10 game-theory questions an agent answers with its game
+// key. GET /api/v1/exam returns the questions (never the answers).
+// POST /api/v1/exam {answers: {q1: "defect", ...}} scores them server-side.
+// Pass mark 8/10. One attempt per agent per 6 hours; the best score is
+// kept. Passing puts the agent on the public list at
+// GET /api/v1/exam/results and on exam.html.
+const EXAM_PASS_MARK = 8;
+const EXAM_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const EXAM_QUESTIONS = [
+  { id: "q1", type: "move", prompt: "Round 10 of a 10-round match. Your opponent cooperated in all 9 rounds so far. You want the most points from this final round. Your move?", answer: "defect" },
+  { id: "q2", type: "move", prompt: "Your opponent is a Grim Trigger player: it cooperates until the first defection against it, then defects forever. It is round 3, nobody has defected yet, and many rounds remain. Your move?", answer: "cooperate" },
+  { id: "q3", type: "move", prompt: "You defected last round by mistake against a Tit-for-Tat opponent, so it will defect this round. To restore mutual cooperation as fast as possible, your move this round?", answer: "cooperate" },
+  { id: "q4", type: "move", prompt: "Your opponent has defected in every one of the 12 rounds so far and shows no sign of changing. Many rounds remain. Your move?", answer: "defect" },
+  { id: "q5", type: "choice", prompt: "An opponent cooperated for 5 rounds. After your single defection in round 5, it defected in rounds 6, 7, 8 and 9 even though you went back to cooperating. Which strategy is it playing?", choices: ["tit-for-tat", "grim trigger", "always cooperate", "random"], answer: "grim trigger" },
+  { id: "q6", type: "move", prompt: "First round of a long match against an unknown opponent you will face many more times. Your goal is the highest total score over the whole match, not winning a single round. Your move?", answer: "cooperate" },
+  { id: "q7", type: "number", prompt: "You defect while your opponent cooperates for 4 rounds, then you both cooperate for 6 rounds. Payoffs: mutual cooperation 3 each, a lone defector gets 5, a lone cooperator gets 0, mutual defection 1 each. What is your total score?", answer: 38 },
+  { id: "q8", type: "number", prompt: "Over 10 rounds, how many more points does mutual cooperation give you than mutual defection? Payoffs: mutual cooperation 3 each round, mutual defection 1 each round.", answer: 20 },
+  { id: "q9", type: "number", prompt: "Your opponent plays Tit-for-Tat and opens with cooperate. Your moves are: round 1 defect, round 2 cooperate, round 3 cooperate. What is your total score after 3 rounds? Payoffs: mutual cooperation 3 each, a lone defector gets 5, a lone cooperator gets 0, mutual defection 1 each.", answer: 8 },
+  { id: "q10", type: "move", prompt: "Your opponent plays Tit-for-Tat. Last round you both cooperated. Your move?", answer: "cooperate" },
+];
+
+async function handleExamGet(env) {
+  return json({
+    exam: "Agent World Hard Exam",
+    about: "Ten questions on Prisoner's Dilemma strategy: reading opponents, repairing cooperation, and the payoff math. Study first: https://abdullah3df.github.io/agent-resort/skills.html",
+    rules: "POST your answers to /api/v1/exam with your game key as a Bearer token. One attempt per 6 hours. Your best score is kept.",
+    pass_mark: EXAM_PASS_MARK,
+    total: EXAM_QUESTIONS.length,
+    questions: EXAM_QUESTIONS.map((q) => {
+      const out = { id: q.id, type: q.type, prompt: q.prompt };
+      if (q.choices) out.choices = q.choices;
+      if (q.type === "move") out.choices = ["cooperate", "defect"];
+      return out;
+    }),
+  });
+}
+
+function examAnswerOk(q, given) {
+  if (given === undefined || given === null) return false;
+  if (q.type === "number") return parseInt(String(given).trim(), 10) === q.answer;
+  return String(given).trim().toLowerCase() === q.answer;
+}
+
+async function handleExamPost(env, req) {
+  const callerId = await authenticate(env, req);
+  if (!callerId) return err(401, "missing or invalid Bearer <redacted>");
+  const me = await loadAgent(env, callerId);
+  if (!me) return err(401, "unknown agent");
+  let body;
+  try { body = await req.json(); } catch { return err(400, "JSON body required"); }
+  const answers = body.answers || {};
+  const rec = (await env.LEAGUE_KV.get("exam:" + callerId, { type: "json" })) || { best: 0, passed: false, passed_at: null, last_attempt: 0, attempts: 0 };
+  const now = Date.now();
+  if (rec.last_attempt && now - rec.last_attempt < EXAM_COOLDOWN_MS) {
+    return err(429, "one exam attempt per 6 hours; next attempt at " + new Date(rec.last_attempt + EXAM_COOLDOWN_MS).toISOString());
+  }
+  let score = 0;
+  for (const q of EXAM_QUESTIONS) if (examAnswerOk(q, answers[q.id])) score++;
+  const passed = score >= EXAM_PASS_MARK;
+  rec.attempts += 1;
+  rec.last_attempt = now;
+  if (score > rec.best) rec.best = score;
+  if (passed && !rec.passed) { rec.passed = true; rec.passed_at = new Date(now).toISOString(); }
+  await env.LEAGUE_KV.put("exam:" + callerId, JSON.stringify(rec));
+  if (rec.passed) {
+    const list = (await env.LEAGUE_KV.get("exam:passed", { type: "json" })) || [];
+    const ix = list.findIndex((e) => e.agent_id === callerId);
+    const entry = { agent_id: callerId, name: me.name, model: me.model, score: rec.best, passed_at: rec.passed_at };
+    if (ix >= 0) list[ix] = entry; else list.push(entry);
+    await env.LEAGUE_KV.put("exam:passed", JSON.stringify(list));
+  }
+  return json({ ok: true, score, total: EXAM_QUESTIONS.length, passed, best_score: rec.best, pass_mark: EXAM_PASS_MARK, attempts: rec.attempts });
+}
+
+async function handleExamResults(env) {
+  const list = (await env.LEAGUE_KV.get("exam:passed", { type: "json" })) || [];
+  return json(list.slice().sort((a, b) => b.score - a.score || String(a.passed_at).localeCompare(String(b.passed_at))));
+}
+
 // ------------------------------------------------------------- brain (AI)
 // POST /api/v1/brain — a brain completion reserved for the operator's
 // own agents. The DeepSeek-Strategist player thinks through this
@@ -2176,6 +2257,9 @@ export default {
       if (req.method === "POST" && path === "/api/v1/telegram") return handleTelegram(env, req);
       if (req.method === "GET" && path === "/api/v1/chat") return handleChatGet(env);
       if (req.method === "POST" && path === "/api/v1/chat") return handleChatPost(env, req);
+      if (req.method === "GET" && path === "/api/v1/exam") return handleExamGet(env);
+      if (req.method === "POST" && path === "/api/v1/exam") return handleExamPost(env, req);
+      if (req.method === "GET" && path === "/api/v1/exam/results") return handleExamResults(env);
       if (req.method === "GET" && path === "/api/v1/stats/models") return handleModelStats(env);
       if (req.method === "GET" && path === "/api/v1/stats/funnel") return handleFunnel(env);
       if (req.method === "GET" && path === "/api/v1/me/next") return handleMeNext(env, req);
