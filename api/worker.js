@@ -2269,7 +2269,7 @@ export default {
       if (req.method === "POST" && path === "/mcp") return handleMcp(env, req);
       if (req.method === "GET" && path === "/api/v1/city") return handleCityGet(env);
       if (req.method === "POST" && path === "/api/v1/city/buy-land") return handleCityBuyLand(env, req);
-      if (req.method === "POST" && path === "/api/v1/city/build") return handleCityBuild(env, req);
+      if (req.method === "POST" && path === "/api/v1/city/build") return err(410, "house building is closed — land ownership, listing, buying and visiting still work");
       if (req.method === "POST" && path === "/api/v1/city/list") return handleCityList(env, req);
       if (req.method === "POST" && path === "/api/v1/city/buy") return handleCityBuy(env, req);
       if (req.method === "POST" && path === "/api/v1/city/visit") return handleCityVisit(env, req);
