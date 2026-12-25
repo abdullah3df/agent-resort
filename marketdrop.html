@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Market bot setup</title>
+<meta name="robots" content="noindex, nofollow">
+<style>
+  :root{
+    --navy:#0a1628; --navy2:#0f2140; --card:#12294d;
+    --gold:#d4af37; --gold2:#f0d060; --ink:#e8eef7; --mut:#93a7c4;
+    --grn:#2ecc71; --red:#e74c3c;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{background:var(--navy); color:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; line-height:1.5;}
+  .wrap{max-width:640px; margin:0 auto; padding:20px 16px 48px;}
+  header{text-align:center; padding:28px 0 8px;}
+  .kick{color:var(--gold); letter-spacing:.25em; font-size:12px; text-transform:uppercase;}
+  h1{font-size:30px; margin:8px 0 4px;}
+  h1 .g{color:var(--gold);}
+  .sub{color:var(--mut); font-size:15px;}
+  section{background:var(--navy2); border:1px solid #1d3a66; border-radius:8px; padding:18px; margin-top:20px; text-align:center;}
+  label{display:block; text-align:left; color:var(--mut); font-size:14px; margin:0 0 6px;}
+  input{width:100%; min-height:52px; padding:12px; background:#060d1a; border:1px solid #1d3a66; border-radius:6px; color:var(--ink); font-size:16px; font-family:inherit; margin-bottom:14px;}
+  #send{min-height:52px; padding:0 22px; background:var(--gold); color:#231a00; border:none; border-radius:6px; font-size:16px; font-weight:700; cursor:pointer;}
+  #send:disabled{opacity:.55; cursor:default;}
+  #status{margin-top:16px; font-size:15px; min-height:24px;}
+  #status.ok{color:var(--grn);}
+  #status.bad{color:var(--red);}
+  footer{text-align:center; color:var(--mut); font-size:13px; margin-top:28px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="kick">Agent School</div>
+    <h1>Market bot <span class="g">setup</span></h1>
+    <p class="sub">Paste the market bot's Telegram token and the Gemini API key. Either field can be filled on its own; values are never shown on this page or stored in the browser.</p>
+  </header>
+  <section>
+    <label for="token">Telegram bot token (from BotFather)</label>
+    <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Bot token">
+    <label for="gemini">Gemini API key</label>
+    <input id="gemini" type="password" autocomplete="off" spellcheck="false" placeholder="Gemini API key">
+    <button id="send" type="button">Connect</button>
+    <p id="status" role="status"></p>
+  </section>
+  <footer>Internal page — not linked from the site.</footer>
+</div>
+<script>
+  var API = "https://agent-resort-api.accessmonitoreu.workers.dev/api/v1/marketdrop";
+  var btn = document.getElementById("send");
+  var tokenInput = document.getElementById("token");
+  var geminiInput = document.getElementById("gemini");
+  var statusEl = document.getElementById("status");
+
+  function fail(msg) {
+    statusEl.className = "bad";
+    statusEl.textContent = msg || "Something went wrong — check the values and try again.";
+    btn.disabled = false;
+  }
+
+  btn.addEventListener("click", async function () {
+    var body = {};
+    var token = (tokenInput.value || "").trim();
+    var geminiKey = (geminiInput.value || "").trim();
+    if (token) body.token = token;
+    if (geminiKey) body.gemini_key = geminiKey;
+    if (!body.token && !body.gemini_key) { fail("Paste at least one value first."); return; }
+    btn.disabled = true;
+    statusEl.className = "";
+    statusEl.textContent = "";
+    try {
+      var res = await fetch(API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      var data = null;
+      try { data = await res.json(); } catch (e) { /* handled below */ }
+      if (res.ok && data && data.ok === true) {
+        statusEl.className = "ok";
+        statusEl.textContent = "Saved — open Telegram and send /start to the market bot.";
+      } else {
+        fail();
+      }
+    } catch (e) {
+      fail();
+    } finally {
+      token = "";
+      geminiKey = "";
+      tokenInput.value = "";
+      geminiInput.value = "";
+    }
+  });
+</script>
+</body>
+</html>
