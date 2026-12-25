@@ -1657,7 +1657,7 @@ const MARKET_OWNER_KV = "market:owner";
 const MARKET_MEMORY_KV = "market:memory";
 const MARKET_TG_WEBHOOK_URL = "https://agent-resort-api.accessmonitoreu.workers.dev/api/v1/market-telegram";
 const MARKET_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent";
-const MARKET_GEMINI_KEY_RE = /^[A-Za-z0-9_-]{20,120}$/;
+const MARKET_GEMINI_KEY_RE = /^[A-Za-z0-9._-]{20,200}$/;
 const MARKET_HOURLY_CAP = 10;
 const MARKET_DAILY_CAP = 60;
 const MARKET_MAX_HISTORY = 16; // entries kept: the last 8 exchanges
@@ -1720,18 +1720,37 @@ async function handleMarketdrop(env, req) {
   if (!token && !geminiKey) {
     return marketdropJson({ error: "nothing to store" }, 400);
   }
-  if (token && !TELEGRAM_TOKEN_RE.test(token)) {
-    return marketdropJson({ error: "invalid token" }, 400);
-  }
-  if (geminiKey && !MARKET_GEMINI_KEY_RE.test(geminiKey)) {
-    return marketdropJson({ error: "invalid gemini key" }, 400);
-  }
-  const out = { ok: true };
+  // Fields are processed independently: a bad value in one field (for
+  // example a browser password manager autofilling the token field)
+  // must not block a good value in the other. The Gemini key is verified
+  // against Google itself — a shape check alone cannot tell a real key.
+  const out = { ok: false };
   if (geminiKey) {
-    await env.LEAGUE_KV.put(MARKET_GEMINI_KV, geminiKey);
-    out.gemini = true;
+    if (!MARKET_GEMINI_KEY_RE.test(geminiKey)) {
+      out.gemini_error = "invalid gemini key";
+    } else {
+      let verdict = "unverified";
+      try {
+        const g = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", {
+          headers: { "x-goog-api-key": geminiKey },
+        });
+        if (g.ok) verdict = "ok";
+        else if (g.status === 400 || g.status === 401 || g.status === 403) verdict = "rejected";
+      } catch { /* network failure: store unverified rather than block setup */ }
+      if (verdict === "rejected") {
+        out.gemini_error = "gemini key rejected by Google";
+      } else {
+        await env.LEAGUE_KV.put(MARKET_GEMINI_KV, geminiKey);
+        out.gemini = true;
+        out.gemini_verified = verdict === "ok";
+        out.ok = true;
+      }
+    }
   }
-  if (token) {
+  if (token && !TELEGRAM_TOKEN_RE.test(token)) {
+    out.token_error = "invalid token";
+  }
+  if (token && TELEGRAM_TOKEN_RE.test(token)) {
     await env.LEAGUE_KV.put(MARKET_TG_TOKEN_KV, token);
     const webhookSecret = crypto.randomUUID().replace(/-/g, "");
     await env.LEAGUE_KV.put(MARKET_TG_WEBHOOK_SECRET_KV, webhookSecret);
@@ -1754,6 +1773,11 @@ async function handleMarketdrop(env, req) {
       webhookOk = !!(res.ok && data && data.ok === true);
     } catch { webhookOk = false; }
     out.webhook = webhookOk;
+    out.token = true;
+    out.ok = true;
+  }
+  if (!out.ok) {
+    return marketdropJson({ error: out.gemini_error || out.token_error || "nothing stored", ...out }, 400);
   }
   return marketdropJson(out);
 }
