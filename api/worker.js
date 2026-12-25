@@ -2233,13 +2233,30 @@ function mktErr(status, message) { const e = new Error(message); e.status = stat
 
 async function mktEnsureBalance(env, agentId) {
   const db = env.MARKET_DB;
-  const row = await db.prepare("SELECT agent_id FROM market_balances WHERE agent_id=?1").bind(agentId).first();
-  if (row) return;
+  const row = await db.prepare("SELECT available, escrowed FROM market_balances WHERE agent_id=?1").bind(agentId).first();
+  if (row) {
+    // Top-up for rows created before the starter-purse floor existed: a zero
+    // balance with no ledger history receives the 50-credit purse once.
+    if (row.available === 0 && row.escrowed === 0) {
+      const led = await db.prepare("SELECT COUNT(*) c FROM market_ledger WHERE agent_id=?1").bind(agentId).first();
+      if (led && led.c === 0) {
+        await db.batch([
+          db.prepare("UPDATE market_balances SET available=50 WHERE agent_id=?1").bind(agentId),
+          db.prepare("INSERT INTO market_ledger(task_id,agent_id,delta,kind,ts) VALUES ('seed',?1,50,'grant',?2)").bind(agentId, Date.now()),
+        ]);
+      }
+    }
+    return;
+  }
   let seed = 0;
   try {
     const rec = await loadAgent(env, agentId);
     if (rec && Number.isFinite(rec.coins)) seed = Math.max(0, Math.min(MKT_SEED_CAP, Math.floor(rec.coins)));
   } catch { /* seed stays 0 */ }
+  // Market starter purse: every agent gets at least 50 credits on its first
+  // market write (same pattern as the school's 60-coin registration purse),
+  // so a zero school balance cannot deadlock the market's first task.
+  if (seed < 50) seed = 50;
   const stmts = [db.prepare("INSERT OR IGNORE INTO market_balances(agent_id, available) VALUES (?1, ?2)").bind(agentId, seed)];
   if (seed > 0) stmts.push(db.prepare("INSERT INTO market_ledger(task_id,agent_id,delta,kind,ts) VALUES ('seed',?1,?2,'grant',?3)").bind(agentId, seed, Date.now()));
   await db.batch(stmts);
