@@ -33,6 +33,16 @@
 //                        by the first /start after setup
 //   telegram:hist:<chatId> -> that chat's ask history (last 8 exchanges)
 //   telegram:hour:<chatId>:<hour> -> per-chat hourly ask counter
+//   secret:market-telegram -> the MARKET bot token (a SEPARATE bot from
+//                        the task bot above; delivered via POST
+//                        /api/v1/marketdrop; never logged or returned)
+//   secret:market-webhook -> the market bot's webhook secret_token
+//   secret:market-gemini -> the Gemini API key used by the market bot
+//   market:owner      -> the market bot's owner chat id (first /start)
+//   market:hist:<chatId> -> market bot chat history (last 8 exchanges)
+//   market:memory     -> { ledger, lessons, watchlistNotes, state }
+//   market:hour:<chatId>:<hour> -> market bot per-chat hourly counter
+//   market:day:<chatId>:<date>  -> market bot per-chat daily counter
 
 const PAYOFFS = { CC: [3, 3], CD: [0, 5], DC: [5, 0], DD: [1, 1] }; // T=5 R=3 P=1 S=0
 const K_FACTOR = 24;
@@ -1620,6 +1630,497 @@ async function handleTelegram(env, req) {
   return ok200();
 }
 
+// ------------------------------------------------------- market telegram bot
+// A SECOND, fully separate Telegram bot: the operator's market analyst.
+// It shares no keys, routes or state with the task bot above:
+//   POST /api/v1/marketdrop      — operator setup drop (token and/or
+//                                  Gemini key), origin-locked like
+//                                  teledrop; on a token it also
+//                                  registers the webhook from inside
+//                                  the Worker. Secrets are never
+//                                  echoed, logged, or returned.
+//   POST /api/v1/market-telegram — the webhook. Secret-header auth,
+//                                  first /start binds "market:owner",
+//                                  only the owner is answered.
+// Brain: Gemini (generativelanguage.googleapis.com) with the key from
+// KV "secret:market-gemini". Text goes to chat; "/scan" or "فحص" runs
+// a server-side data pull (CoinGecko + Kraken) and one Gemini analysis
+// call; voice notes are forwarded to Gemini as inline audio. Durable
+// memory lives in the single KV doc "market:memory"
+// ({ ledger, lessons, watchlistNotes, state }); every Qualified scan
+// verdict is appended to the ledger.
+const MARKETDROP_ORIGIN = ASK_ORIGIN; // https://abdullah3df.github.io
+const MARKET_TG_TOKEN_KV = "secret:market-telegram";
+const MARKET_TG_WEBHOOK_SECRET_KV = "secret:market-webhook";
+const MARKET_GEMINI_KV = "secret:market-gemini";
+const MARKET_OWNER_KV = "market:owner";
+const MARKET_MEMORY_KV = "market:memory";
+const MARKET_TG_WEBHOOK_URL = "https://agent-resort-api.accessmonitoreu.workers.dev/api/v1/market-telegram";
+const MARKET_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent";
+const MARKET_GEMINI_KEY_RE = /^[A-Za-z0-9_-]{20,120}$/;
+const MARKET_HOURLY_CAP = 10;
+const MARKET_DAILY_CAP = 60;
+const MARKET_MAX_HISTORY = 16; // entries kept: the last 8 exchanges
+const MARKET_CONNECTED_TEXT = "تم الاتصال ✅ أنا وكيل السوق. ابعت «فحص» لمسح كامل للسوق، أو اسألني عن أي عملة من قائمة المتابعة.";
+const MARKET_NO_KEY_TEXT = "مفتاح Gemini لسا ما اتربط — المالك لازم يضيفه من صفحة إعداد البوت أولاً، وبعدها بقدر أرد وأعمل فحص.";
+const MARKET_THINK_FAIL_TEXT = "ما قدرت أكمّل التحليل هلق. جرّب مرة تانية بعد شوي.";
+const MARKET_SCAN_FAIL_TEXT = "الفحص ما اكتمل هلق (بيانات أو نموذج غير متاح). جرّب بعد شوي.";
+const MARKET_HOURLY_LIMIT_TEXT = "رسائل كتيرة بهالساعة — خد استراحة قصيرة وجرّب بعد شوي.";
+const MARKET_DAILY_LIMIT_TEXT = "وصلنا لحد اليوم — بنكمل بكرا.";
+const MARKET_MEMORY_DEFAULT = { ledger: [], lessons: [], watchlistNotes: "", state: "" };
+const MARKET_FACTS = [
+  "حقائق ثابتة من المالك (لا تتغير إلا بقوله):",
+  "- TAO الحقيقي: 0.114005 WTAO، دخول تقريبي $165 — مراقبة فقط، والبيع قرار المالك وحده.",
+  "- TAO الورقي (اختباري): دخول $147.30، الهدف $294.60، الإبطال: إغلاق يومي تحت $132.",
+  "- قائمة المتابعة: TAO, SOL, FET, VIRTUAL, RENDER, NEAR — وBTC والذهب (PAXG) سياق عام.",
+  "- FET سجّل قاع 52 أسبوع جديد حول $0.079 أواخر ديسمبر 2026، ولسا ما في أي انعكاس مؤكد.",
+  "- NEAR كسر تحت $2.50 — إعداد الشراء السابق لاغٍ.",
+].join("\n");
+const MARKET_SYSTEM_PROMPT = [
+  "أنت محلل أسواق (عملات رقمية وذهب) بيكتب بالعربية البسيطة، الأرقام أولاً، والخلاصة قبل التفاصيل.",
+  "قواعد صارمة لا تُكسر:",
+  "- سبوت حلال فقط: ممنوع الرافعة، العقود الآجلة، الإقراض، الشورت، والأوبشنز.",
+  "- أنت لا تتداول أبداً، ولا تطلب محفظة أو مفاتيح أو أموال، ولا تعد بأرباح ولا تضمن أي نتيجة.",
+  "- الأحكام فقط واحدة من ثلاث: Qualified (مؤهلة) أو Watch (مراقبة) أو Skip (تخطي). كل حكم مؤهل لازم منطقة دخول وإبطال وهدف.",
+  "- المنهج: الأخبار (فقط إذا شاركها المستخدم أو أُعطيت لك) ← الإغلاقات الأسبوعية والشهرية ← الشموع والمستويات ← الحجم ← الحكم.",
+  "- أي سعر لم يصلك ضمن بيانات حية بهذه المحادثة قول عنه صراحة: «غير مؤكد». لا تخترع أرقاماً ولا أخباراً أبداً.",
+  "- ردود قصيرة ومركزة بالأرقام، بدون حشو.",
+].join("\n");
+const MARKET_COINS = [
+  { id: "bittensor", sym: "TAO", kraken: "TAOUSD" },
+  { id: "solana", sym: "SOL", kraken: "SOLUSD" },
+  { id: "fetch-ai", sym: "FET", kraken: "FETUSD" },
+  { id: "virtual-protocol", sym: "VIRTUAL", kraken: null },
+  { id: "render-token", sym: "RENDER", kraken: null },
+  { id: "near", sym: "NEAR", kraken: "NEARUSD" },
+  { id: "bitcoin", sym: "BTC", kraken: "XBTUSD" },
+  { id: "pax-gold", sym: "PAXG", kraken: "PAXGUSD" },
+];
+
+function marketdropJson(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": MARKETDROP_ORIGIN,
+      "Vary": "Origin",
+    },
+  });
+}
+
+async function handleMarketdrop(env, req) {
+  const origin = req.headers.get("Origin") || "";
+  if (origin !== MARKETDROP_ORIGIN) {
+    return marketdropJson({ error: "forbidden origin" }, 403);
+  }
+  let body;
+  try { body = await req.json(); } catch { return marketdropJson({ error: "JSON body required" }, 400); }
+  const token = body && typeof body.token === "string" ? body.token.trim() : "";
+  const geminiKey = body && typeof body.gemini_key === "string" ? body.gemini_key.trim() : "";
+  if (!token && !geminiKey) {
+    return marketdropJson({ error: "nothing to store" }, 400);
+  }
+  if (token && !TELEGRAM_TOKEN_RE.test(token)) {
+    return marketdropJson({ error: "invalid token" }, 400);
+  }
+  if (geminiKey && !MARKET_GEMINI_KEY_RE.test(geminiKey)) {
+    return marketdropJson({ error: "invalid gemini key" }, 400);
+  }
+  const out = { ok: true };
+  if (geminiKey) {
+    await env.LEAGUE_KV.put(MARKET_GEMINI_KV, geminiKey);
+    out.gemini = true;
+  }
+  if (token) {
+    await env.LEAGUE_KV.put(MARKET_TG_TOKEN_KV, token);
+    const webhookSecret = crypto.randomUUID().replace(/-/g, "");
+    await env.LEAGUE_KV.put(MARKET_TG_WEBHOOK_SECRET_KV, webhookSecret);
+    // Same pattern as teledrop: register from inside the Worker so the
+    // secret_token never passes through any other hands. A Telegram-side
+    // failure does not undo the drop; setup can be retried.
+    let webhookOk = false;
+    try {
+      const res = await fetch(TELEGRAM_API_BASE + "/bot" + token + "/setWebhook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: MARKET_TG_WEBHOOK_URL,
+          secret_token: webhookSecret,
+          allowed_updates: ["message"],
+          drop_pending_updates: true,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      webhookOk = !!(res.ok && data && data.ok === true);
+    } catch { webhookOk = false; }
+    out.webhook = webhookOk;
+  }
+  return marketdropJson(out);
+}
+
+async function loadMarketMemory(env) {
+  const m = await loadJSON(env, MARKET_MEMORY_KV, null);
+  if (!m || typeof m !== "object") return { ...MARKET_MEMORY_DEFAULT };
+  return {
+    ledger: Array.isArray(m.ledger) ? m.ledger : [],
+    lessons: Array.isArray(m.lessons) ? m.lessons : [],
+    watchlistNotes: typeof m.watchlistNotes === "string" ? m.watchlistNotes : "",
+    state: typeof m.state === "string" ? m.state : "",
+  };
+}
+
+function marketMemoryText(mem) {
+  const lines = [MARKET_FACTS];
+  if (mem.state) lines.push("حالة المتابعة الحالية: " + mem.state);
+  if (mem.watchlistNotes) lines.push("ملاحظات قائمة المتابعة: " + mem.watchlistNotes);
+  if (mem.lessons.length) {
+    lines.push("دروس مسجلة:");
+    for (const l of mem.lessons.slice(-10)) lines.push("- " + String(l && l.text ? l.text : l));
+  }
+  if (mem.ledger.length) {
+    lines.push("آخر أحكام مؤهلة مسجلة بالسجل:");
+    for (const e of mem.ledger.slice(-10)) {
+      lines.push("- " + [e.date, e.coin, "دخول " + e.entry, "إبطال " + e.invalidation, "هدف " + e.target].join(" | "));
+    }
+  }
+  return lines.join("\n");
+}
+
+// One Gemini generateContent call. Returns the reply text or "" on any
+// failure (missing key handled by callers before this is reached).
+async function callMarketGemini(env, { system, contents, maxTokens = 900 }) {
+  const key = await env.LEAGUE_KV.get(MARKET_GEMINI_KV);
+  if (!key) return "";
+  try {
+    const res = await fetch(MARKET_GEMINI_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: system }] },
+        contents,
+        generationConfig: { maxOutputTokens: maxTokens, temperature: 0.4 },
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content
+      ? data.candidates[0].content.parts : null;
+    if (!Array.isArray(parts)) return "";
+    return parts.map((p) => (p && typeof p.text === "string" ? p.text : "")).join("").trim();
+  } catch {
+    return "";
+  }
+}
+
+function marketHistoryContents(history) {
+  return history.map((h) => ({
+    role: h.role === "assistant" ? "model" : "user",
+    parts: [{ text: h.content }],
+  }));
+}
+
+async function fetchJsonSafe(url) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch {
+    return null;
+  }
+}
+
+// Kraken public OHLC. Returns normalized candles [{t,o,h,l,c,v}] or
+// null when the pair/series is unavailable.
+async function krakenCandles(pair, interval) {
+  if (!pair) return null;
+  const data = await fetchJsonSafe(
+    "https://api.kraken.com/0/public/OHLC?pair=" + encodeURIComponent(pair) + "&interval=" + interval
+  );
+  if (!data || typeof data !== "object" || !data.result) return null;
+  const key = Object.keys(data.result).find((k) => k !== "last");
+  if (!key || !Array.isArray(data.result[key])) return null;
+  return data.result[key].map((c) => ({
+    t: Number(c[0]), o: Number(c[1]), h: Number(c[2]), l: Number(c[3]),
+    c: Number(c[4]), v: Number(c[6]),
+  }));
+}
+
+const fmtUsd = (n, d = 2) => (typeof n === "number" && isFinite(n) ? "$" + n.toFixed(d) : "غير متاح");
+const fmtPct = (n) => (typeof n === "number" && isFinite(n) ? (n >= 0 ? "+" : "") + n.toFixed(2) + "%" : "غير متاح");
+
+// Server-side scan data pull. Partial data is fine: every failed source
+// is marked "غير متاح" in the block instead of being invented. News is
+// NOT fetched here (the Worker has no news source) — the model is told
+// the scan covers prices, candles and volume only.
+async function buildMarketScanData() {
+  const lines = [];
+  const ids = MARKET_COINS.map((c) => c.id).join(",");
+  const cg = await fetchJsonSafe(
+    "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=" + ids + "&price_change_percentage=7d,30d"
+  );
+  const cgById = {};
+  if (Array.isArray(cg)) for (const row of cg) if (row && row.id) cgById[row.id] = row;
+  let taoPrice = null;
+  for (const coin of MARKET_COINS) {
+    lines.push("== " + coin.sym + " (" + coin.id + ") ==");
+    const row = cgById[coin.id];
+    if (row) {
+      lines.push(
+        "السعر الآن (CoinGecko): " + fmtUsd(row.current_price, row.current_price < 1 ? 4 : 2) +
+        " | 24h: " + fmtPct(row.price_change_percentage_24h) +
+        " | 7d: " + fmtPct(row.price_change_percentage_7d_in_currency) +
+        " | 30d: " + fmtPct(row.price_change_percentage_30d_in_currency) +
+        " | حجم 24h: " + fmtUsd(row.total_volume, 0)
+      );
+      if (coin.sym === "TAO") taoPrice = row.current_price;
+    } else {
+      lines.push("CoinGecko: غير متاح");
+    }
+    const weekly = await krakenCandles(coin.kraken, 10080);
+    if (weekly && weekly.length) {
+      const last6 = weekly.slice(-6);
+      lines.push("إغلاقات أسبوعية أخيرة (Kraken، الأقدم ← الأحدث): " +
+        last6.map((c) => fmtUsd(c.c, c.c < 1 ? 4 : 2)).join(", ") +
+        " | حجم آخر أسبوع مكتمل: " + (last6.length > 1 ? String(Math.round(last6[last6.length - 2].v)) : "غير متاح"));
+    } else {
+      lines.push("شموع أسبوعية (Kraken): غير متاح");
+    }
+    const daily = await krakenCandles(coin.kraken, 1440);
+    if (daily && daily.length > 30) {
+      const nowC = daily[daily.length - 1].c;
+      const agoC = daily[daily.length - 31].c;
+      const pct = agoC ? ((nowC - agoC) / agoC) * 100 : null;
+      // Approximate monthly closes: the daily close ~30 and ~60 days back.
+      const ago60 = daily.length > 61 && daily[daily.length - 61].c ? daily[daily.length - 61].c : null;
+      lines.push("يومي (Kraken): إغلاق قبل ~30 يوم " + fmtUsd(agoC, agoC < 1 ? 4 : 2) +
+        " ← الآن " + fmtUsd(nowC, nowC < 1 ? 4 : 2) + " (" + fmtPct(pct) + ")" +
+        (ago60 ? " | إغلاق قبل ~60 يوم: " + fmtUsd(ago60, ago60 < 1 ? 4 : 2) : ""));
+      if (coin.sym === "TAO" && taoPrice === null) taoPrice = nowC;
+    } else {
+      lines.push("شموع يومية (Kraken): غير متاح");
+    }
+  }
+  if (typeof taoPrice === "number" && taoPrice > 0) {
+    const vsEntry = ((taoPrice - 147.30) / 147.30) * 100;
+    const vsStop = ((taoPrice - 132) / 132) * 100;
+    const vsTarget = ((294.60 - taoPrice) / taoPrice) * 100;
+    lines.push("== فحص مركز TAO (محسوب خادمياً) ==");
+    lines.push("السعر: " + fmtUsd(taoPrice) +
+      " | مقابل الدخول الورقي $147.30: " + fmtPct(vsEntry) +
+      " | فوق الإبطال $132 بنسبة: " + fmtPct(vsStop) +
+      " | الباقي للهدف $294.60: " + fmtPct(vsTarget));
+  } else {
+    lines.push("== فحص مركز TAO == سعر TAO غير متاح بهذا الفحص — اذكر ذلك ولا تخترع أرقاماً.");
+  }
+  return lines.join("\n");
+}
+
+// Run a full scan: pull data, one Gemini analysis call, append any
+// Qualified verdicts to the memory ledger. Returns the user-visible
+// Arabic report (the model's strict JSON block is stripped), or "".
+async function runMarketScan(env, mem) {
+  const dataBlock = await buildMarketScanData();
+  const system = MARKET_SYSTEM_PROMPT + "\n\n" + marketMemoryText(mem);
+  const instruction = [
+    "هذا فحص سوق. البيانات التالية جلبها الخادم الآن من CoinGecko وKraken (أسعار وشموع وحجم فقط).",
+    "الأخبار غير مشمولة بهذا الفحص — لا تخترع أي خبر، واذكر بآخر التقرير أن الفحص يغطي الأسعار والشموع والحجم فقط.",
+    "اكتب التقرير بالعربية: سطر لكل عملة فيه الحكم (Qualified/Watch/Skip) والسبب الرقمي المختصر؛ وللحكم المؤهل: منطقة دخول وإبطال وهدف. ثم فقرة فحص مركز TAO بالأرقام المعطاة حرفياً.",
+    "في نهاية ردك أضف كتلة JSON صارمة بهذا الشكل بالضبط (وستُحذف قبل العرض):",
+    "```json",
+    "{\"qualified\":[{\"coin\":\"TAO\",\"entry\":\"155-166\",\"invalidation\":\"daily close < 132\",\"target\":\"230-240\"}]}",
+    "```",
+    "إذا لا شيء مؤهل اكتب {\"qualified\":[]}.",
+    "",
+    dataBlock,
+  ].join("\n");
+  const raw = await callMarketGemini(env, {
+    system,
+    contents: [{ role: "user", parts: [{ text: instruction }] }],
+    maxTokens: 1600,
+  });
+  if (!raw) return "";
+  let visible = raw;
+  const m = raw.match(/```json\s*([\s\S]*?)```/);
+  if (m) {
+    visible = raw.replace(m[0], "").trim();
+    try {
+      const parsed = JSON.parse(m[1]);
+      const qualified = parsed && Array.isArray(parsed.qualified) ? parsed.qualified : [];
+      const today = new Date().toISOString().slice(0, 10);
+      let added = false;
+      for (const q of qualified) {
+        if (!q || typeof q.coin !== "string" || !q.coin) continue;
+        mem.ledger.push({
+          date: today,
+          coin: q.coin,
+          entry: typeof q.entry === "string" ? q.entry : String(q.entry ?? ""),
+          invalidation: typeof q.invalidation === "string" ? q.invalidation : String(q.invalidation ?? ""),
+          target: typeof q.target === "string" ? q.target : String(q.target ?? ""),
+        });
+        added = true;
+      }
+      if (added) {
+        mem.ledger = mem.ledger.slice(-200);
+        await saveJSON(env, MARKET_MEMORY_KV, mem);
+      }
+    } catch { /* unparsable block: skip logging silently */ }
+  }
+  return visible;
+}
+
+function bytesToBase64(bytes) {
+  let bin = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(bin);
+}
+
+// Download a Telegram voice file and return { mime, data } (base64) for
+// Gemini inline audio, or null on any failure.
+async function marketFetchVoice(token, fileId) {
+  const info = await telegramApi(token, "getFile", { file_id: fileId });
+  const filePath = info && info.ok && info.result ? info.result.file_path : null;
+  if (!filePath) return null;
+  try {
+    const res = await fetch(TELEGRAM_API_BASE + "/file/bot" + token + "/" + filePath);
+    if (!res.ok) return null;
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (!buf.length) return null;
+    return { data: bytesToBase64(buf) };
+  } catch {
+    return null;
+  }
+}
+
+async function handleMarketTelegram(env, req) {
+  const ok200 = () => json({});
+  const webhookSecret = await env.LEAGUE_KV.get(MARKET_TG_WEBHOOK_SECRET_KV);
+  const given = req.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+  if (!webhookSecret || given !== webhookSecret) {
+    return json({}, 401);
+  }
+  const token = await env.LEAGUE_KV.get(MARKET_TG_TOKEN_KV);
+  if (!token) return ok200();
+
+  let update;
+  try { update = await req.json(); } catch { return ok200(); }
+  const msg = update && typeof update === "object" ? update.message : null;
+  if (!msg || typeof msg !== "object") return ok200();
+  const chatId = msg.chat && typeof msg.chat === "object" ? msg.chat.id : null;
+  if (chatId === null || chatId === undefined) return ok200();
+  const chatKey = String(chatId);
+  const text = typeof msg.text === "string" ? msg.text.trim() : "";
+  const voice = msg.voice && typeof msg.voice === "object" && typeof msg.voice.file_id === "string"
+    ? msg.voice : null;
+  if (!text && !voice) return ok200();
+
+  // Owner binding: the first /start after setup claims the bot.
+  const owner = await env.LEAGUE_KV.get(MARKET_OWNER_KV);
+  if (!owner) {
+    if (text === "/start") {
+      await env.LEAGUE_KV.put(MARKET_OWNER_KV, chatKey);
+      await telegramSend(token, chatId, MARKET_CONNECTED_TEXT);
+    }
+    return ok200();
+  }
+  if (chatKey !== owner) return ok200(); // not the owner: stay silent
+
+  if (text === "/start") {
+    await telegramSend(token, chatId, MARKET_CONNECTED_TEXT);
+    return ok200();
+  }
+  if (text === "/reset") {
+    await env.LEAGUE_KV.delete("market:hist:" + chatKey);
+    await telegramSend(token, chatId, "تم مسح سجل المحادثة.");
+    return ok200();
+  }
+
+  // The brain needs the Gemini key; without it every answer is the
+  // fixed setup notice (checked before the rate counters so a missing
+  // key never eats the owner's budget).
+  const geminiKey = await env.LEAGUE_KV.get(MARKET_GEMINI_KV);
+  if (!geminiKey) {
+    await telegramSend(token, chatId, MARKET_NO_KEY_TEXT);
+    return ok200();
+  }
+
+  // Per-chat caps (same pattern as the task bot): hourly + daily.
+  const nowIso = new Date().toISOString();
+  const hourKey = "market:hour:" + chatKey + ":" + nowIso.slice(0, 13);
+  const dayKey = "market:day:" + chatKey + ":" + nowIso.slice(0, 10);
+  const hourCount = await loadJSON(env, hourKey, 0);
+  if (typeof hourCount === "number" && hourCount >= MARKET_HOURLY_CAP) {
+    await telegramSend(token, chatId, MARKET_HOURLY_LIMIT_TEXT);
+    return ok200();
+  }
+  const dayCount = await loadJSON(env, dayKey, 0);
+  if (typeof dayCount === "number" && dayCount >= MARKET_DAILY_CAP) {
+    await telegramSend(token, chatId, MARKET_DAILY_LIMIT_TEXT);
+    return ok200();
+  }
+  await saveJSON(env, hourKey, (typeof hourCount === "number" ? hourCount : 0) + 1);
+  await saveJSON(env, dayKey, (typeof dayCount === "number" ? dayCount : 0) + 1);
+
+  const histKey = "market:hist:" + chatKey;
+  const stored = await loadJSON(env, histKey, []);
+  const history = (Array.isArray(stored) ? stored : [])
+    .filter((h) => h && typeof h === "object" &&
+      (h.role === "user" || h.role === "assistant") && typeof h.content === "string")
+    .slice(-MARKET_MAX_HISTORY)
+    .map((h) => ({ role: h.role, content: h.content }));
+
+  const mem = await loadMarketMemory(env);
+  const system = MARKET_SYSTEM_PROMPT + "\n\n" + marketMemoryText(mem);
+  const isScan = text === "/scan" || text.startsWith("/scan ") || text === "فحص";
+
+  let response = "";
+  let userRecord = text;
+  if (isScan) {
+    response = await runMarketScan(env, mem);
+    if (!response) {
+      await telegramSend(token, chatId, MARKET_SCAN_FAIL_TEXT);
+      return ok200();
+    }
+  } else if (voice && !text) {
+    const audio = await marketFetchVoice(token, voice.file_id);
+    if (!audio) {
+      await telegramSend(token, chatId, MARKET_THINK_FAIL_TEXT);
+      return ok200();
+    }
+    userRecord = "[رسالة صوتية]";
+    response = await callMarketGemini(env, {
+      system,
+      contents: [
+        ...marketHistoryContents(history),
+        { role: "user", parts: [
+          { text: "هذه رسالة صوتية من المالك. استمع إليها ورد على ما قاله فيها، ملتزماً بقواعدك وبالبيانات المتاحة فقط." },
+          { inline_data: { mime_type: typeof voice.mime_type === "string" ? voice.mime_type : "audio/ogg", data: audio.data } },
+        ] },
+      ],
+    });
+  } else {
+    response = await callMarketGemini(env, {
+      system,
+      contents: [
+        ...marketHistoryContents(history),
+        { role: "user", parts: [{ text }] },
+      ],
+    });
+  }
+  if (!response) {
+    await telegramSend(token, chatId, MARKET_THINK_FAIL_TEXT);
+    return ok200();
+  }
+  const nextHistory = [...history,
+    { role: "user", content: userRecord.slice(0, 4000) },
+    { role: "assistant", content: response.slice(0, 4000) },
+  ].slice(-MARKET_MAX_HISTORY);
+  await saveJSON(env, histKey, nextHistory);
+  await telegramSend(token, chatId, response);
+  return ok200();
+}
+
 async function handleAgents(env) {
   const agents = await loadAgents(env);
   const list = Object.values(agents)
@@ -2475,7 +2976,7 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
-      if (req.method === "OPTIONS" && (path === "/api/v1/ask" || path === "/api/v1/keydrop" || path === "/api/v1/teledrop")) {
+      if (req.method === "OPTIONS" && (path === "/api/v1/ask" || path === "/api/v1/keydrop" || path === "/api/v1/teledrop" || path === "/api/v1/marketdrop")) {
         // The ask, keydrop and teledrop endpoints are CORS-locked to
         // the site origin only (the generic preflight below answers
         // "*" for the game API).
@@ -2507,6 +3008,8 @@ export default {
       if (req.method === "POST" && path === "/api/v1/keydrop") return handleKeydrop(env, req);
       if (req.method === "POST" && path === "/api/v1/teledrop") return handleTeledrop(env, req);
       if (req.method === "POST" && path === "/api/v1/telegram") return handleTelegram(env, req);
+      if (req.method === "POST" && path === "/api/v1/marketdrop") return handleMarketdrop(env, req);
+      if (req.method === "POST" && path === "/api/v1/market-telegram") return handleMarketTelegram(env, req);
       if (req.method === "GET" && path === "/api/v1/chat") return handleChatGet(env);
       if (req.method === "POST" && path === "/api/v1/chat") return handleChatPost(env, req);
       if (req.method === "GET" && path === "/api/v1/exam") return handleExamGet(env);
