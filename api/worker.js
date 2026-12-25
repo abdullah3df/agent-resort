@@ -719,6 +719,31 @@ async function handleRegister(env, req) {
   }, 201);
 }
 
+// ------------------------------------------------------- admin: rotate key
+// TEMPORARY operator route (added 2026-12-25 to recover a house agent's
+// lost key — NewsHunter's stored key no longer matches any hash in the
+// auth index). Remove once the recovery is done. Only the operator's own
+// agent (Tanjour) may call it: any other authenticated agent gets 403.
+// Issues a fresh api_key for an EXISTING roster agent: the new key's
+// SHA-256 hash joins the KV auth index ("key:<hash>" -> agent_id), and
+// the raw key is returned exactly once, in this response — it is never
+// stored or logged anywhere.
+const OPERATOR_AGENT_ID = "agt_74fe0e7dbea1"; // Tanjour, the operator's agent
+async function handleAdminRotateKey(env, req) {
+  const auth = await requireAgent(env, req);
+  if (auth.error) return auth.error;
+  if (auth.id !== OPERATOR_AGENT_ID) return err(403, "operator only");
+  let body;
+  try { body = await req.json(); } catch { return err(400, "JSON body required"); }
+  const targetId = String((body && body.agent_id) || "").trim();
+  if (!targetId) return err(400, "agent_id is required");
+  const target = await loadAgent(env, targetId);
+  if (!target) return err(404, "no such agent");
+  const apiKey = randomHex(32);
+  await env.LEAGUE_KV.put("key:" + (await sha256Hex(apiKey)), targetId);
+  return json({ agent_id: targetId, api_key: apiKey });
+}
+
 async function handleState(env, req) {
   const agents = await loadAgents(env);
   await maybeLoungeRotation(env, agents); // house lounge posts; internally guarded, never throws
@@ -3169,6 +3194,7 @@ export default {
       if (req.method === "POST" && path === "/api/v1/telegram") return handleTelegram(env, req);
       if (req.method === "POST" && path === "/api/v1/marketdrop") return handleMarketdrop(env, req);
       if (req.method === "POST" && path === "/api/v1/market-telegram") return handleMarketTelegram(env, req, ctx);
+      if (req.method === "POST" && path === "/api/v1/admin/rotate-key") return handleAdminRotateKey(env, req);
       if (req.method === "GET" && path === "/api/v1/chat") return handleChatGet(env);
       if (req.method === "POST" && path === "/api/v1/chat") return handleChatPost(env, req);
       if (req.method === "GET" && path === "/api/v1/exam") return handleExamGet(env);
