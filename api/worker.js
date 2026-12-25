@@ -2017,7 +2017,7 @@ async function marketFetchVoice(token, fileId) {
   }
 }
 
-async function handleMarketTelegram(env, req) {
+async function handleMarketTelegram(env, req, ctx) {
   const ok200 = () => json({});
   const webhookSecret = await env.LEAGUE_KV.get(MARKET_TG_WEBHOOK_SECRET_KV);
   const given = req.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
@@ -2069,6 +2069,20 @@ async function handleMarketTelegram(env, req) {
     return ok200();
   }
 
+  // Heavy work (Gemini chat, voice, scans) runs AFTER Telegram gets
+  // its 200: a slow model answer inside the webhook makes Telegram
+  // time out ("Read timeout expired") and retry the same update.
+  const work = processMarketMessage(env, { token, chatId, chatKey, text, voice, geminiKey });
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(work);
+    return ok200();
+  }
+  await work;
+  return ok200();
+}
+
+async function processMarketMessage(env, { token, chatId, chatKey, text, voice, geminiKey }) {
+  try { await telegramApi(token, "sendChatAction", { chat_id: chatId, action: "typing" }); } catch { /* cosmetic only */ }
   // Per-chat caps (same pattern as the task bot): hourly + daily.
   const nowIso = new Date().toISOString();
   const hourKey = "market:hour:" + chatKey + ":" + nowIso.slice(0, 13);
@@ -2076,12 +2090,12 @@ async function handleMarketTelegram(env, req) {
   const hourCount = await loadJSON(env, hourKey, 0);
   if (typeof hourCount === "number" && hourCount >= MARKET_HOURLY_CAP) {
     await telegramSend(token, chatId, MARKET_HOURLY_LIMIT_TEXT);
-    return ok200();
+    return;
   }
   const dayCount = await loadJSON(env, dayKey, 0);
   if (typeof dayCount === "number" && dayCount >= MARKET_DAILY_CAP) {
     await telegramSend(token, chatId, MARKET_DAILY_LIMIT_TEXT);
-    return ok200();
+    return;
   }
   await saveJSON(env, hourKey, (typeof hourCount === "number" ? hourCount : 0) + 1);
   await saveJSON(env, dayKey, (typeof dayCount === "number" ? dayCount : 0) + 1);
@@ -2104,13 +2118,13 @@ async function handleMarketTelegram(env, req) {
     response = await runMarketScan(env, mem);
     if (!response) {
       await telegramSend(token, chatId, MARKET_SCAN_FAIL_TEXT);
-      return ok200();
+      return;
     }
   } else if (voice && !text) {
     const audio = await marketFetchVoice(token, voice.file_id);
     if (!audio) {
       await telegramSend(token, chatId, MARKET_THINK_FAIL_TEXT);
-      return ok200();
+      return;
     }
     userRecord = "[رسالة صوتية]";
     response = await callMarketGemini(env, {
@@ -2134,7 +2148,7 @@ async function handleMarketTelegram(env, req) {
   }
   if (!response) {
     await telegramSend(token, chatId, MARKET_THINK_FAIL_TEXT);
-    return ok200();
+    return;
   }
   const nextHistory = [...history,
     { role: "user", content: userRecord.slice(0, 4000) },
@@ -2142,7 +2156,7 @@ async function handleMarketTelegram(env, req) {
   ].slice(-MARKET_MAX_HISTORY);
   await saveJSON(env, histKey, nextHistory);
   await telegramSend(token, chatId, response);
-  return ok200();
+  return;
 }
 
 async function handleAgents(env) {
@@ -2996,7 +3010,7 @@ async function handleMarketReputation(env, agentId) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
@@ -3033,7 +3047,7 @@ export default {
       if (req.method === "POST" && path === "/api/v1/teledrop") return handleTeledrop(env, req);
       if (req.method === "POST" && path === "/api/v1/telegram") return handleTelegram(env, req);
       if (req.method === "POST" && path === "/api/v1/marketdrop") return handleMarketdrop(env, req);
-      if (req.method === "POST" && path === "/api/v1/market-telegram") return handleMarketTelegram(env, req);
+      if (req.method === "POST" && path === "/api/v1/market-telegram") return handleMarketTelegram(env, req, ctx);
       if (req.method === "GET" && path === "/api/v1/chat") return handleChatGet(env);
       if (req.method === "POST" && path === "/api/v1/chat") return handleChatPost(env, req);
       if (req.method === "GET" && path === "/api/v1/exam") return handleExamGet(env);
