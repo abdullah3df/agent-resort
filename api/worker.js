@@ -2043,6 +2043,52 @@ async function marketFetchVoice(token, fileId) {
   }
 }
 
+// --- Voice replies (TTS) ------------------------------------------------
+// Free unofficial Google Translate TTS (Arabic, MP3). Robotic but
+// intelligible; any failure silently keeps the text reply.
+function marketTtsChunks(text) {
+  const clean = String(text || "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+  const chunks = [];
+  let cur = "";
+  for (const part of clean.split(/(?<=[.!?؟۔])\s+|\n+/)) {
+    const piece = part.trim();
+    if (!piece) continue;
+    if ((cur + " " + piece).trim().length <= 180) { cur = (cur + " " + piece).trim(); continue; }
+    if (cur) chunks.push(cur);
+    let rest = piece;
+    while (rest.length > 180) { chunks.push(rest.slice(0, 180)); rest = rest.slice(180); }
+    cur = rest;
+  }
+  if (cur) chunks.push(cur);
+  return chunks.slice(0, 6);
+}
+
+async function marketTtsMp3(text) {
+  const chunks = marketTtsChunks(text);
+  if (!chunks.length) return null;
+  const bufs = [];
+  for (const q of chunks) {
+    const url = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ar&q=" + encodeURIComponent(q);
+    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } });
+    if (!res.ok) return null;
+    bufs.push(new Uint8Array(await res.arrayBuffer()));
+  }
+  const total = bufs.reduce((n, b) => n + b.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const b of bufs) { out.set(b, off); off += b.length; }
+  return out;
+}
+
+async function telegramSendVoice(token, chatId, mp3) {
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("voice", new Blob([mp3], { type: "audio/mpeg" }), "reply.mp3");
+  const res = await fetch(TELEGRAM_API_BASE + "/bot" + token + "/sendVoice", { method: "POST", body: form });
+  const data = await res.json().catch(() => null);
+  return !!(res.ok && data && data.ok === true);
+}
+
 async function handleMarketTelegram(env, req, ctx) {
   const ok200 = () => json({});
   const webhookSecret = await env.LEAGUE_KV.get(MARKET_TG_WEBHOOK_SECRET_KV);
@@ -2189,6 +2235,14 @@ async function processMarketMessage(env, { token, chatId, chatKey, text, voice, 
   ].slice(-MARKET_MAX_HISTORY);
   await saveJSON(env, histKey, nextHistory);
   await telegramSend(token, chatId, response);
+  // Voice out mirrors voice in (or an explicit «صوت» prefix): the text
+  // reply always lands first; the voice note is a bonus on top.
+  if (voice || text.startsWith("صوت")) {
+    try {
+      const mp3 = await marketTtsMp3(response.slice(0, 700));
+      if (mp3) await telegramSendVoice(token, chatId, mp3);
+    } catch { /* voice is a bonus; never lose the answer over it */ }
+  }
   return;
 }
 
