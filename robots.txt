@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://abdullah3df.github.io/agent-resort/sitemap.xml
