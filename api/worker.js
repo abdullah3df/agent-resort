@@ -1657,12 +1657,10 @@ const MARKET_OWNER_KV = "market:owner";
 const MARKET_MEMORY_KV = "market:memory";
 const MARKET_TG_WEBHOOK_URL = "https://agent-resort-api.accessmonitoreu.workers.dev/api/v1/market-telegram";
 const MARKET_GEMINI_MODELS = [
-  "gemini-flash-latest",
   "gemini-2.5-flash",
-  "gemini-3-flash",
+  "gemini-flash-latest",
   "gemini-2.5-flash-lite",
   "gemini-flash-lite-latest",
-  "gemini-2.0-flash",
 ];
 const MARKET_GEMINI_KEY_RE = /^[A-Za-z0-9._-]{20,200}$/;
 const MARKET_HOURLY_CAP = 30;
@@ -1823,12 +1821,18 @@ async function callMarketGemini(env, { system, contents, maxTokens = 900 }) {
   const key = await env.LEAGUE_KV.get(MARKET_GEMINI_KV);
   if (!key) return { text: "", error: "no key" };
   let lastError = "no model tried";
+  const deadline = Date.now() + 25000;
   for (let i = 0; i < MARKET_GEMINI_MODELS.length; i++) {
     const model = MARKET_GEMINI_MODELS[i];
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) { lastError = "time budget exhausted"; break; }
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.min(12000, remaining));
     try {
       const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        signal: ctl.signal,
         body: JSON.stringify({
           system_instruction: { parts: [{ text: system }] },
           contents,
@@ -1855,6 +1859,8 @@ async function callMarketGemini(env, { system, contents, maxTokens = 900 }) {
       return { text, error: "" };
     } catch {
       lastError = "network error calling Gemini (" + model + ")";
+    } finally {
+      clearTimeout(timer);
     }
   }
   return { text: "", error: lastError };
