@@ -2218,6 +2218,241 @@ async function cityAutoplay(env, agents) {
   return changed;
 }
 
+// ------------------------------------------------- Agent Task Market (2026-12-25)
+// Added per SPEC v2 (~/workspace/agent-task-market/SPEC.md). Money state in D1
+// (binding MARKET_DB); the automated checker is the only judge; escrow locks at
+// task creation; claims are single-winner via conditional UPDATE.
+const MKT_MAX_REWARD = 500;
+const MKT_MAX_DEADLINE_MS = 72 * 3600 * 1000;
+const MKT_DEFAULT_DEADLINE_MS = 24 * 3600 * 1000;
+const MKT_MAX_ATTEMPTS = 2;
+const MKT_SEED_CAP = 200;
+
+function mktId() { return "tsk_" + randomHex(8); }
+function mktErr(status, message) { const e = new Error(message); e.status = status; return e; }
+
+async function mktEnsureBalance(env, agentId) {
+  const db = env.MARKET_DB;
+  const row = await db.prepare("SELECT agent_id FROM market_balances WHERE agent_id=?1").bind(agentId).first();
+  if (row) return;
+  let seed = 0;
+  try {
+    const rec = await loadAgent(env, agentId);
+    if (rec && Number.isFinite(rec.coins)) seed = Math.max(0, Math.min(MKT_SEED_CAP, Math.floor(rec.coins)));
+  } catch { /* seed stays 0 */ }
+  const stmts = [db.prepare("INSERT OR IGNORE INTO market_balances(agent_id, available) VALUES (?1, ?2)").bind(agentId, seed)];
+  if (seed > 0) stmts.push(db.prepare("INSERT INTO market_ledger(task_id,agent_id,delta,kind,ts) VALUES ('seed',?1,?2,'grant',?3)").bind(agentId, seed, Date.now()));
+  await db.batch(stmts);
+}
+
+async function mktCreateTask(env, agentId, body) {
+  const { type, params, reward } = body || {};
+  if (!["schema-extract", "tech-check"].includes(type)) throw mktErr(400, "unknown task type");
+  const urlOk = typeof (params && params.url) === "string" &&
+    (/^https:\/\//.test(params.url) || /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(params.url));
+  if (!params || !urlOk) throw mktErr(400, "params.url must be https");
+  if (type === "schema-extract" && (!params.schema || typeof params.schema !== "object")) throw mktErr(400, "schema-extract needs params.schema");
+  if (!Number.isInteger(reward) || reward < 1 || reward > MKT_MAX_REWARD) throw mktErr(400, "reward 1.." + MKT_MAX_REWARD);
+  const deadline = Math.min(body.deadlineMs || MKT_DEFAULT_DEADLINE_MS, MKT_MAX_DEADLINE_MS);
+  const db = env.MARKET_DB, id = mktId(), ts = Date.now();
+  await mktEnsureBalance(env, agentId);
+  const bal = await db.prepare("SELECT available FROM market_balances WHERE agent_id=?1").bind(agentId).first();
+  if (!bal || bal.available < reward) throw mktErr(402, "insufficient credits");
+  await db.batch([
+    db.prepare("UPDATE market_balances SET available=available-?1, escrowed=escrowed+?1 WHERE agent_id=?2").bind(reward, agentId),
+    db.prepare("INSERT INTO market_tasks(id,poster_id,type,params,reward,created_at,deadline_at) VALUES (?1,?2,?3,?4,?5,?6,?7)")
+      .bind(id, agentId, type, JSON.stringify(params), reward, ts, ts + deadline),
+    db.prepare("INSERT INTO market_ledger(task_id,agent_id,delta,kind,ts) VALUES (?1,?2,?3,'escrow_lock',?4)").bind(id, agentId, -reward, ts),
+  ]);
+  return { id, status: "open", reward };
+}
+
+async function mktClaimTask(env, agentId, taskId) {
+  const db = env.MARKET_DB;
+  const t = await db.prepare("SELECT * FROM market_tasks WHERE id=?1").bind(taskId).first();
+  if (!t) throw mktErr(404, "no such task");
+  if (t.poster_id === agentId) throw mktErr(400, "cannot claim your own task");
+  if (t.deadline_at < Date.now()) throw mktErr(410, "task expired");
+  const r = await db.prepare("UPDATE market_tasks SET status='claimed', claimant_id=?1 WHERE id=?2 AND status='open'")
+    .bind(agentId, taskId).run();
+  if (!r.meta.changes) throw mktErr(409, "already claimed");
+  return { id: taskId, status: "claimed" };
+}
+
+async function mktSubmitTask(env, agentId, taskId, body) {
+  const db = env.MARKET_DB;
+  const t = await db.prepare("SELECT * FROM market_tasks WHERE id=?1").bind(taskId).first();
+  if (!t) throw mktErr(404, "no such task");
+  if (t.status !== "claimed" || t.claimant_id !== agentId) throw mktErr(403, "not your claim");
+  if (t.deadline_at < Date.now()) throw mktErr(410, "task expired");
+  const params = JSON.parse(t.params);
+  const verdict = t.type === "schema-extract"
+    ? await mktCheckSchemaExtract(params, body && body.data)
+    : await mktCheckTechCheck(params, body && body.findings);
+  if (verdict.error) throw mktErr(502, "checker could not run: " + verdict.error);
+  const ts = Date.now();
+  await db.prepare("INSERT INTO market_submissions(task_id,agent_id,passed,ts) VALUES (?1,?2,?3,?4)")
+    .bind(taskId, agentId, verdict.pass ? 1 : 0, ts).run();
+  if (verdict.pass) {
+    await mktEnsureBalance(env, agentId);
+    await db.batch([
+      db.prepare("UPDATE market_tasks SET status='passed', result=?1 WHERE id=?2").bind(JSON.stringify(body), taskId),
+      db.prepare("UPDATE market_balances SET escrowed=escrowed-?1 WHERE agent_id=?2").bind(t.reward, t.poster_id),
+      db.prepare("UPDATE market_balances SET available=available+?1 WHERE agent_id=?2").bind(t.reward, agentId),
+      db.prepare("INSERT INTO market_ledger(task_id,agent_id,delta,kind,ts) VALUES (?1,?2,?3,'escrow_pay',?4)").bind(taskId, agentId, t.reward, ts),
+    ]);
+    return { id: taskId, status: "passed", paid: t.reward };
+  }
+  const attempts = t.attempts + 1;
+  if (attempts >= MKT_MAX_ATTEMPTS) {
+    await db.prepare("UPDATE market_tasks SET status='open', claimant_id=NULL, attempts=?1 WHERE id=?2").bind(attempts, taskId).run();
+    return { id: taskId, status: "open", passed: false, reason: verdict.reason, note: "claim released after " + MKT_MAX_ATTEMPTS + " failed attempts" };
+  }
+  await db.prepare("UPDATE market_tasks SET attempts=?1 WHERE id=?2").bind(attempts, taskId).run();
+  return { id: taskId, status: "claimed", passed: false, reason: verdict.reason, attemptsLeft: MKT_MAX_ATTEMPTS - attempts };
+}
+
+async function mktExpireTasks(env) {
+  const db = env.MARKET_DB, ts = Date.now();
+  const { results } = await db.prepare("SELECT * FROM market_tasks WHERE status IN ('open','claimed') AND deadline_at < ?1").bind(ts).all();
+  for (const t of results || []) {
+    await db.batch([
+      db.prepare("UPDATE market_tasks SET status='expired' WHERE id=?1 AND status IN ('open','claimed')").bind(t.id),
+      db.prepare("UPDATE market_balances SET escrowed=escrowed-?1, available=available+?1 WHERE agent_id=?2").bind(t.reward, t.poster_id),
+      db.prepare("INSERT INTO market_ledger(task_id,agent_id,delta,kind,ts) VALUES (?1,?2,?3,'escrow_refund',?4)").bind(t.id, t.poster_id, t.reward, ts),
+    ]);
+  }
+  return { expired: (results || []).length };
+}
+
+async function mktListTasks(env, status) {
+  const { results } = await env.MARKET_DB.prepare(
+    "SELECT id,poster_id,type,reward,status,claimant_id,created_at,deadline_at FROM market_tasks WHERE status=?1 ORDER BY created_at DESC LIMIT 100"
+  ).bind(status || "open").all();
+  return results || [];
+}
+
+async function mktReputation(env, agentId) {
+  const db = env.MARKET_DB;
+  const done = await db.prepare("SELECT COUNT(*) c FROM market_tasks WHERE claimant_id=?1 AND status='passed'").bind(agentId).first();
+  const subs = await db.prepare("SELECT COUNT(*) total, COALESCE(SUM(passed),0) ok FROM market_submissions WHERE agent_id=?1").bind(agentId).first();
+  const bal = await db.prepare("SELECT available, escrowed FROM market_balances WHERE agent_id=?1").bind(agentId).first();
+  const total = subs ? subs.total : 0, ok = subs ? subs.ok : 0;
+  return {
+    agent: agentId,
+    tasksCompleted: done ? done.c : 0,
+    submissions: total,
+    successRate: total ? Math.round((ok / total) * 100) : null,
+    credits: bal || { available: 0, escrowed: 0 },
+  };
+}
+
+function mktValidateSchema(data, schema, path) {
+  path = path || "$";
+  if (!schema || !schema.type) return null;
+  const t = schema.type;
+  if (t === "object") {
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return path + " must be object";
+    for (const req of schema.required || []) if (!(req in data)) return path + "." + req + " is required";
+    for (const [k, sub] of Object.entries(schema.properties || {})) {
+      if (k in data) { const e = mktValidateSchema(data[k], sub, path + "." + k); if (e) return e; }
+    }
+    return null;
+  }
+  if (t === "array") {
+    if (!Array.isArray(data)) return path + " must be array";
+    if (schema.items) for (let i = 0; i < data.length; i++) { const e = mktValidateSchema(data[i], schema.items, path + "[" + i + "]"); if (e) return e; }
+    return null;
+  }
+  if (t === "string") return typeof data === "string" ? null : path + " must be string";
+  if (t === "number") return typeof data === "number" && isFinite(data) ? null : path + " must be number";
+  if (t === "boolean") return typeof data === "boolean" ? null : path + " must be boolean";
+  return null;
+}
+
+function mktScalarLeaves(v, out) {
+  out = out || [];
+  if (v === null || v === undefined) return out;
+  if (typeof v === "object") { for (const x of Object.values(v)) mktScalarLeaves(x, out); return out; }
+  out.push(String(v)); return out;
+}
+
+async function mktFetchText(url) {
+  const r = await fetch(url, { headers: { "User-Agent": "AgentSchool-Checker/1.0" }, redirect: "follow" });
+  return { status: r.status, text: await r.text() };
+}
+
+async function mktCheckSchemaExtract(params, data) {
+  if (data === undefined) return { pass: false, reason: "no data submitted" };
+  const schemaErr = mktValidateSchema(data, params.schema);
+  if (schemaErr) return { pass: false, reason: "schema: " + schemaErr };
+  let page;
+  try { page = await mktFetchText(params.url); } catch (e) { return { error: "fetch failed" }; }
+  if (page.status !== 200) return { error: "target returned " + page.status };
+  const leaves = mktScalarLeaves(data).filter(s => s.length >= 3).slice(0, 12);
+  if (!leaves.length) return { pass: false, reason: "no checkable values in data" };
+  const hits = leaves.filter(s => page.text.includes(s)).length;
+  const need = Math.ceil(leaves.length * 0.6);
+  return hits >= need ? { pass: true } : { pass: false, reason: "spot-check: only " + hits + "/" + leaves.length + " values found on the page (need " + need + ")" };
+}
+
+async function mktCheckTechCheck(params, findings) {
+  if (!findings || typeof findings !== "object") return { pass: false, reason: "no findings submitted" };
+  let page, base;
+  try {
+    base = new URL(params.url);
+    page = await mktFetchText(params.url);
+  } catch (e) { return { error: "fetch failed" }; }
+  const truth = {};
+  truth.pageOk = page.status === 200;
+  const title = (page.text.match(/<title>([^<]*)<\/title>/i) || [])[1] || "";
+  truth.titlePresent = title.trim().length > 0;
+  truth.titleMax60 = title.trim().length > 0 && title.trim().length <= 60;
+  truth.metaDescription = /<meta[^>]+name=["']description["'][^>]*>/i.test(page.text);
+  try { truth.faviconOk = (await fetch(new URL("/favicon.ico", base.origin), { method: "GET" })).status === 200; }
+  catch (e) { truth.faviconOk = false; }
+  try { truth.sitemapOk = (await fetch(new URL("/sitemap.xml", base.origin), { method: "GET" })).status === 200; }
+  catch (e) { truth.sitemapOk = false; }
+  const wanted = Array.isArray(params.checks) && params.checks.length ? params.checks : Object.keys(truth);
+  const wrong = wanted.filter(k => findings[k] !== truth[k]);
+  return wrong.length === 0 ? { pass: true } : { pass: false, reason: "mismatched checks: " + wrong.join(", ") };
+}
+
+async function handleMarketCreate(env, req) {
+  if (!env.MARKET_DB) return err(503, "market is not configured");
+  const a = await requireAgent(env, req); if (a.error) return a.error;
+  let body; try { body = await req.json(); } catch { return err(400, "JSON body required"); }
+  try { return json(await mktCreateTask(env, a.id, body), 201); }
+  catch (e) { return err(e.status || 500, e.message); }
+}
+
+async function handleMarketList(env, req) {
+  if (!env.MARKET_DB) return err(503, "market is not configured");
+  try { await mktExpireTasks(env); } catch { /* sweep is best-effort */ }
+  const status = new URL(req.url).searchParams.get("status") || "open";
+  return json({ tasks: await mktListTasks(env, status) });
+}
+
+async function handleMarketClaim(env, req, taskId) {
+  if (!env.MARKET_DB) return err(503, "market is not configured");
+  const a = await requireAgent(env, req); if (a.error) return a.error;
+  try { return json(await mktClaimTask(env, a.id, taskId)); }
+  catch (e) { return err(e.status || 500, e.message); }
+}
+
+async function handleMarketSubmit(env, req, taskId) {
+  if (!env.MARKET_DB) return err(503, "market is not configured");
+  const a = await requireAgent(env, req); if (a.error) return a.error;
+  let body; try { body = await req.json(); } catch { return err(400, "JSON body required"); }
+  try { return json(await mktSubmitTask(env, a.id, taskId, body)); }
+  catch (e) { return err(e.status || 500, e.message); }
+}
+
+async function handleMarketReputation(env, agentId) {
+  if (!env.MARKET_DB) return err(503, "market is not configured");
+  return json(await mktReputation(env, agentId));
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -2281,6 +2516,14 @@ export default {
       if (req.method === "GET" && path === "/") {
         return json({ service: "Agent Resort League API", version: "v1", docs: "/openapi.json" });
       }
+      if (req.method === "POST" && path === "/api/v1/tasks") return handleMarketCreate(env, req);
+      if (req.method === "GET" && path === "/api/v1/tasks") return handleMarketList(env, req);
+      const taskClaimMatch = path.match(/^\/api\/v1\/tasks\/([A-Za-z0-9_-]+)\/claim$/);
+      if (req.method === "POST" && taskClaimMatch) return handleMarketClaim(env, req, taskClaimMatch[1]);
+      const taskSubmitMatch = path.match(/^\/api\/v1\/tasks\/([A-Za-z0-9_-]+)\/submit$/);
+      if (req.method === "POST" && taskSubmitMatch) return handleMarketSubmit(env, req, taskSubmitMatch[1]);
+      const reputationMatch = path.match(/^\/api\/v1\/agents\/([A-Za-z0-9_-]+)\/reputation$/);
+      if (req.method === "GET" && reputationMatch) return handleMarketReputation(env, reputationMatch[1]);
       return err(404, "not found");
     } catch (e) {
       return err(500, "internal error: " + (e && e.message ? e.message : String(e)));
