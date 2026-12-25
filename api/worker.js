@@ -1658,8 +1658,8 @@ const MARKET_MEMORY_KV = "market:memory";
 const MARKET_TG_WEBHOOK_URL = "https://agent-resort-api.accessmonitoreu.workers.dev/api/v1/market-telegram";
 const MARKET_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent";
 const MARKET_GEMINI_KEY_RE = /^[A-Za-z0-9._-]{20,200}$/;
-const MARKET_HOURLY_CAP = 10;
-const MARKET_DAILY_CAP = 60;
+const MARKET_HOURLY_CAP = 30;
+const MARKET_DAILY_CAP = 200;
 const MARKET_MAX_HISTORY = 16; // entries kept: the last 8 exchanges
 const MARKET_CONNECTED_TEXT = "تم الاتصال ✅ أنا وكيل السوق. ابعت «فحص» لمسح كامل للسوق، أو اسألني عن أي عملة من قائمة المتابعة.";
 const MARKET_NO_KEY_TEXT = "مفتاح Gemini لسا ما اتربط — المالك لازم يضيفه من صفحة إعداد البوت أولاً، وبعدها بقدر أرد وأعمل فحص.";
@@ -1814,7 +1814,7 @@ function marketMemoryText(mem) {
 // failure (missing key handled by callers before this is reached).
 async function callMarketGemini(env, { system, contents, maxTokens = 900 }) {
   const key = await env.LEAGUE_KV.get(MARKET_GEMINI_KV);
-  if (!key) return "";
+  if (!key) return { text: "", error: "no key" };
   try {
     const res = await fetch(MARKET_GEMINI_URL, {
       method: "POST",
@@ -1826,12 +1826,19 @@ async function callMarketGemini(env, { system, contents, maxTokens = 900 }) {
       }),
     });
     const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const gmsg = data && data.error && typeof data.error.message === "string"
+        ? data.error.message.slice(0, 120) : "";
+      return { text: "", error: "Gemini HTTP " + res.status + (gmsg ? ": " + gmsg : "") };
+    }
     const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content
       ? data.candidates[0].content.parts : null;
-    if (!Array.isArray(parts)) return "";
-    return parts.map((p) => (p && typeof p.text === "string" ? p.text : "")).join("").trim();
+    if (!Array.isArray(parts)) return { text: "", error: "empty Gemini response" };
+    const text = parts.map((p) => (p && typeof p.text === "string" ? p.text : "")).join("").trim();
+    if (!text) return { text: "", error: "blank Gemini text" };
+    return { text, error: "" };
   } catch {
-    return "";
+    return { text: "", error: "network error calling Gemini" };
   }
 }
 
@@ -1956,12 +1963,13 @@ async function runMarketScan(env, mem) {
     "",
     dataBlock,
   ].join("\n");
-  const raw = await callMarketGemini(env, {
+  const rawRes = await callMarketGemini(env, {
     system,
     contents: [{ role: "user", parts: [{ text: instruction }] }],
     maxTokens: 1600,
   });
-  if (!raw) return "";
+  const raw = rawRes.text;
+  if (!raw) return { text: "", error: rawRes.error };
   let visible = raw;
   const m = raw.match(/```json\s*([\s\S]*?)```/);
   if (m) {
@@ -1988,7 +1996,7 @@ async function runMarketScan(env, mem) {
       }
     } catch { /* unparsable block: skip logging silently */ }
   }
-  return visible;
+  return { text: visible, error: "" };
 }
 
 function bytesToBase64(bytes) {
@@ -2114,10 +2122,13 @@ async function processMarketMessage(env, { token, chatId, chatKey, text, voice, 
 
   let response = "";
   let userRecord = text;
+  let geminiError = "";
   if (isScan) {
-    response = await runMarketScan(env, mem);
+    const scanRes = await runMarketScan(env, mem);
+    response = scanRes.text;
+    geminiError = scanRes.error;
     if (!response) {
-      await telegramSend(token, chatId, MARKET_SCAN_FAIL_TEXT);
+      await telegramSend(token, chatId, MARKET_SCAN_FAIL_TEXT + (geminiError ? " (سبب تقني: " + geminiError + ")" : ""));
       return;
     }
   } else if (voice && !text) {
@@ -2127,7 +2138,7 @@ async function processMarketMessage(env, { token, chatId, chatKey, text, voice, 
       return;
     }
     userRecord = "[رسالة صوتية]";
-    response = await callMarketGemini(env, {
+    const voiceRes = await callMarketGemini(env, {
       system,
       contents: [
         ...marketHistoryContents(history),
@@ -2137,17 +2148,21 @@ async function processMarketMessage(env, { token, chatId, chatKey, text, voice, 
         ] },
       ],
     });
+    response = voiceRes.text;
+    geminiError = voiceRes.error;
   } else {
-    response = await callMarketGemini(env, {
+    const chatRes = await callMarketGemini(env, {
       system,
       contents: [
         ...marketHistoryContents(history),
         { role: "user", parts: [{ text }] },
       ],
     });
+    response = chatRes.text;
+    geminiError = chatRes.error;
   }
   if (!response) {
-    await telegramSend(token, chatId, MARKET_THINK_FAIL_TEXT);
+    await telegramSend(token, chatId, MARKET_THINK_FAIL_TEXT + (geminiError ? " (سبب تقني: " + geminiError + ")" : ""));
     return;
   }
   const nextHistory = [...history,
