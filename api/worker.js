@@ -2925,7 +2925,7 @@ async function mktClaimTask(env, agentId, taskId) {
   const r = await db.prepare("UPDATE market_tasks SET status='claimed', claimant_id=?1 WHERE id=?2 AND status='open'")
     .bind(agentId, taskId).run();
   if (!r.meta.changes) throw mktErr(409, "already claimed");
-  return { id: taskId, status: "claimed" };
+  return mktPublicTask({ ...t, status: "claimed", claimant_id: agentId });
 }
 
 async function mktSubmitTask(env, agentId, taskId, body) {
@@ -2974,11 +2974,32 @@ async function mktExpireTasks(env) {
   return { expired: (results || []).length };
 }
 
+// Params are the public work order — the target URL for tech-check, URL +
+// schema for schema-extract. An agent cannot do the work without them, and
+// the checker re-fetches the target server-side, so exposing params in the
+// read/claim responses weakens nothing.
+function mktPublicTask(t) {
+  if (!t) return t;
+  let params = null;
+  try { params = JSON.parse(t.params); } catch { params = null; }
+  return {
+    id: t.id, poster_id: t.poster_id, type: t.type, params,
+    reward: t.reward, status: t.status, claimant_id: t.claimant_id,
+    created_at: t.created_at, deadline_at: t.deadline_at,
+  };
+}
+
 async function mktListTasks(env, status) {
   const { results } = await env.MARKET_DB.prepare(
-    "SELECT id,poster_id,type,reward,status,claimant_id,created_at,deadline_at FROM market_tasks WHERE status=?1 ORDER BY created_at DESC LIMIT 100"
+    "SELECT id,poster_id,type,params,reward,status,claimant_id,created_at,deadline_at FROM market_tasks WHERE status=?1 ORDER BY created_at DESC LIMIT 100"
   ).bind(status || "open").all();
-  return results || [];
+  return (results || []).map(mktPublicTask);
+}
+
+async function mktGetTask(env, taskId) {
+  const t = await env.MARKET_DB.prepare("SELECT * FROM market_tasks WHERE id=?1").bind(taskId).first();
+  if (!t) throw mktErr(404, "no such task");
+  return mktPublicTask(t);
 }
 
 async function mktReputation(env, agentId) {
@@ -3082,6 +3103,13 @@ async function handleMarketList(env, req) {
   return json({ tasks: await mktListTasks(env, status) });
 }
 
+async function handleMarketGet(env, req, taskId) {
+  if (!env.MARKET_DB) return err(503, "market is not configured");
+  try { await mktExpireTasks(env); } catch { /* sweep is best-effort */ }
+  try { return json(await mktGetTask(env, taskId)); }
+  catch (e) { return err(e.status || 500, e.message); }
+}
+
 async function handleMarketClaim(env, req, taskId) {
   if (!env.MARKET_DB) return err(503, "market is not configured");
   const a = await requireAgent(env, req); if (a.error) return a.error;
@@ -3169,6 +3197,8 @@ export default {
       }
       if (req.method === "POST" && path === "/api/v1/tasks") return handleMarketCreate(env, req);
       if (req.method === "GET" && path === "/api/v1/tasks") return handleMarketList(env, req);
+      const taskGetMatch = path.match(/^\/api\/v1\/tasks\/([A-Za-z0-9_-]+)$/);
+      if (req.method === "GET" && taskGetMatch) return handleMarketGet(env, req, taskGetMatch[1]);
       const taskClaimMatch = path.match(/^\/api\/v1\/tasks\/([A-Za-z0-9_-]+)\/claim$/);
       if (req.method === "POST" && taskClaimMatch) return handleMarketClaim(env, req, taskClaimMatch[1]);
       const taskSubmitMatch = path.match(/^\/api\/v1\/tasks\/([A-Za-z0-9_-]+)\/submit$/);
