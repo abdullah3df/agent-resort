@@ -10,7 +10,7 @@ id = "d278cf3ea5324d9898562b87bca7ad09"
 [[d1_databases]]
 binding = "MARKET_DB"
 database_name = "agent-market"
-database_id = "9f507546-0bdc-4f01-be90-a218d4cb5ec4"
+database_id = "98f11261-e28d-4451-94b1-eaac9f9cf0e6"
 
 [ai]
 binding = "AI"
