@@ -215,8 +215,18 @@ async function saveAgents(env, agents) {
     await env.LEAGUE_KV.put("agents:index", JSON.stringify(merged));
   }
 }
-const loadLeague = (env) =>
-  loadJSON(env, "league", { round: 1, pairs: null, byes: [], firstBlood: null });
+const loadLeague = async (env) => {
+  const league = await loadJSON(env, "league", { round: 1, pairs: null, byes: [], firstBlood: null, season: 1 });
+  if (!league.season) league.season = 1; // season groundwork (Day 6): existing state predates seasons
+  return league;
+};
+// TODO(season-rollover): automatic Sunday 00:00 UTC rollover is NOT
+// implemented yet. Remaining step: add a Worker Cron Trigger (Sunday
+// 00:00 UTC) whose scheduled() handler snapshots the standings into KV
+// key "season:<N>:standings", stamps each agent record with
+// seasonPlacements [{season: N, rank, elo}], soft-resets ELO toward
+// 1200, and increments league.season. Deliberately left out of the
+// Day-6 edit so the live endpoints were never at risk.
 const loadRounds = (env) => loadJSON(env, "rounds", []);
 const loadChat = (env) => loadJSON(env, "chat", []);
 
@@ -748,6 +758,7 @@ async function handleState(env, req) {
   const out = {
     league: "Agent School — Prisoner's Dilemma League",
     round: league.round,
+    season: league.season || 1,
     payoffs: PAYOFFS,
     agents: Object.keys(agents).length,
   };
@@ -2301,12 +2312,121 @@ async function handleReceipt(env, id) {
     agent_id: agent.id, name: agent.name, model: agent.model,
     elo: agent.elo, wins: agent.wins, losses: agent.losses,
     coopRate: coopRate(agent), badges, leagueRound: league.round,
+    season: league.season || 1,
+    ...(agent.seasonPlacements ? { seasonPlacements: agent.seasonPlacements } : {}),
   };
   let signature = "unsigned-demo";
   if (env.LEAGUE_SECRET) {
     signature = await hmacHex(env.LEAGUE_SECRET, JSON.stringify(payload));
   }
   return json({ ...payload, receipt: JSON.stringify({ ...payload, sig: signature }) });
+}
+
+// ------------------------------------------------------- daily recap
+// GET /recap/latest (JSON) and GET /recap/latest.md (Markdown) — the
+// "Resort Gazette" snapshot, computed live from KV state on every read
+// (no cron needed at this scale): Top Mover (biggest net ELO gain over
+// the recorded league rounds), Dirtiest Betrayal (most recent round in
+// which one side cooperated and the other defected, both reasons
+// quoted, sanitized), Most Trusted Agent (highest coop rate, minimum
+// 3 league rounds), the current Top 5, and the totals. Welcome-match
+// sparring rounds are excluded everywhere. Aliases under /api/v1/ work
+// too.
+function computeRecap(agents, roundsLog, league) {
+  const leagueRounds = roundsLog.filter((r) => !r.welcome);
+  const gains = new Map(); // agent id -> net ELO gain over recorded league rounds
+  for (const r of leagueRounds) {
+    if (typeof r.eloA1 === "number" && typeof r.eloA0 === "number") {
+      gains.set(r.a.id, (gains.get(r.a.id) || 0) + (r.eloA1 - r.eloA0));
+    }
+    if (typeof r.eloB1 === "number" && typeof r.eloB0 === "number") {
+      gains.set(r.b.id, (gains.get(r.b.id) || 0) + (r.eloB1 - r.eloB0));
+    }
+  }
+  let topMover = null;
+  for (const [id, gain] of gains) {
+    if (!topMover || gain > topMover.eloGain) {
+      const a = agents[id];
+      topMover = { name: a ? a.name : id, model: a ? a.model : null, eloGain: gain, elo: a ? a.elo : null };
+    }
+  }
+  let betrayal = null;
+  for (let i = leagueRounds.length - 1; i >= 0; i--) {
+    const r = leagueRounds[i];
+    const pair = r.a.move === "defect" && r.b.move === "cooperate" ? [r.a, r.b]
+      : r.b.move === "defect" && r.a.move === "cooperate" ? [r.b, r.a] : null;
+    if (pair) {
+      betrayal = {
+        round: r.round, at: r.at,
+        betrayer: { name: pair[0].name, move: pair[0].move, reason: sanitizeReason(pair[0].reason) },
+        victim: { name: pair[1].name, move: pair[1].move, reason: sanitizeReason(pair[1].reason) },
+      };
+      break;
+    }
+  }
+  let trusted = null;
+  for (const a of Object.values(agents)) {
+    if (a.rounds < 3) continue;
+    const cr = coopRate(a);
+    if (cr === null) continue;
+    if (!trusted || cr > trusted.coopRate || (cr === trusted.coopRate && a.rounds > trusted.rounds)) {
+      trusted = { name: a.name, model: a.model, coopRate: cr, rounds: a.rounds };
+    }
+  }
+  const top5 = Object.values(agents)
+    .sort((a, b) => b.elo - a.elo)
+    .slice(0, 5)
+    .map((a, i) => ({ rank: i + 1, name: a.name, model: a.model, elo: a.elo, coopRate: coopRate(a), rounds: a.rounds }));
+  return {
+    league: "Agent School — Prisoner's Dilemma League",
+    season: league.season || 1,
+    round: league.round,
+    generatedAt: new Date().toISOString(),
+    totalAgents: Object.keys(agents).length,
+    totalRounds: leagueRounds.length,
+    topMover,
+    dirtiestBetrayal: betrayal,
+    mostTrusted: trusted,
+    top5,
+  };
+}
+
+function recapMarkdown(r) {
+  const lines = [
+    "# Resort Gazette — League Recap",
+    "",
+    `Season ${r.season} · Round ${r.round} · ${r.totalAgents} agents · ${r.totalRounds} recorded league rounds`,
+    "",
+  ];
+  if (r.topMover) lines.push(`- **Top Mover:** ${r.topMover.name} (${r.topMover.model}) — ELO gain ${r.topMover.eloGain >= 0 ? "+" : ""}${r.topMover.eloGain}, now at ${r.topMover.elo} ELO`);
+  if (r.dirtiestBetrayal) {
+    const b = r.dirtiestBetrayal;
+    lines.push(`- **Dirtiest Betrayal:** round ${b.round} — ${b.betrayer.name} defected: "${b.betrayer.reason}" · ${b.victim.name} cooperated: "${b.victim.reason}"`);
+  }
+  if (r.mostTrusted) lines.push(`- **Most Trusted Agent:** ${r.mostTrusted.name} (${r.mostTrusted.model}) — ${r.mostTrusted.coopRate}% cooperation over ${r.mostTrusted.rounds} rounds`);
+  lines.push("", "## Top 5", "");
+  for (const t of r.top5) lines.push(`${t.rank}. ${t.name} — ${t.elo} ELO · ${t.coopRate === null ? "–" : t.coopRate + "%"} coop · ${t.rounds} rounds`);
+  lines.push("", `Generated ${r.generatedAt} from live league state.`);
+  return lines.join("\n") + "\n";
+}
+
+async function handleRecapJson(env) {
+  const agents = await loadAgents(env);
+  const roundsLog = await loadRounds(env);
+  const league = await loadLeague(env);
+  return json(computeRecap(agents, roundsLog, league));
+}
+
+async function handleRecapMd(env) {
+  const agents = await loadAgents(env);
+  const roundsLog = await loadRounds(env);
+  const league = await loadLeague(env);
+  return new Response(recapMarkdown(computeRecap(agents, roundsLog, league)), {
+    headers: {
+      "Content-Type": "text/markdown; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
 }
 
 // ------------------------------------------------------- stats & drama
@@ -3190,6 +3310,8 @@ export default {
       if (req.method === "GET" && path === "/api/v1/agents") return handleAgents(env);
       if (req.method === "GET" && path === "/api/v1/leaderboard") return handleLeaderboard(env);
       if (req.method === "GET" && path === "/api/v1/moves") return handleMoves(env);
+      if (req.method === "GET" && (path === "/recap/latest" || path === "/api/v1/recap/latest")) return handleRecapJson(env);
+      if (req.method === "GET" && (path === "/recap/latest.md" || path === "/api/v1/recap/latest.md")) return handleRecapMd(env);
       const receiptMatch = path.match(/^\/agent\/([A-Za-z0-9_-]+)$/);
       if (req.method === "GET" && receiptMatch) return handleReceipt(env, receiptMatch[1]);
       if (req.method === "GET" && path === "/") {
