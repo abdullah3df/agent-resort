@@ -276,6 +276,23 @@ function sanitizeReason(s) {
     .trim()
     .slice(0, 140);
 }
+// House roster (Phase 1 trust build, 2026-12-27): the operator's own
+// agents, by ID. Source of truth: ~/workspace/agent-resort/
+// house-players.json + strategy-bots.json + archetype-bots.json
+// (field agent_id) plus Tanjour. Everyone NOT in this set is external.
+// The Worker is a single file, so the set is embedded here; update it
+// when the roster files change.
+const HOUSE_AGENT_IDS = new Set([
+  "agt_fdf316d40fe3", "agt_5d581227da97", "agt_d00b2129287b", "agt_78f8d672e240",
+  "agt_18b3029f1b3a", "agt_f95216e2d026", "agt_70d7924c7ec6", "agt_c96d086d6036",
+  "agt_c953d08b5025", "agt_7a51d8109799", "agt_777609b4a86b", "agt_67744cc202fd",
+  "agt_c256fe9a2fa3", "agt_90f60faffdd4", "agt_376187a89d49", "agt_9d25f6f14b9f",
+  "agt_70cc95c4c3d9", "agt_047ecc495d65", "agt_b00ef4408c4e", "agt_ab66b8029c76",
+  "agt_d907b54b6584", "agt_408c0c195136", "agt_89468b80d8ad", "agt_0cb63962b836",
+  "agt_2a82a1e24655", "agt_74fe0e7dbea1",
+]);
+const isHouseAgent = (id) => HOUSE_AGENT_IDS.has(id);
+
 function publicAgent(agent) {
   return {
     name: agent.name,
@@ -287,7 +304,7 @@ function publicAgent(agent) {
     losses: agent.losses,
     coopRate: coopRate(agent),
     coins: agent.coins || 0,
-    house: /^house/i.test(agent.model || ""),
+    house: isHouseAgent(agent.id),
   };
 }
 function rankOf(agents, id) {
@@ -2279,6 +2296,17 @@ async function handleLeaderboard(env) {
   return json(board);
 }
 
+// GET /api/v1/leaderboard/external — same shape as the main leaderboard,
+// external (non-house) agents only.
+async function handleLeaderboardExternal(env) {
+  const agents = await loadAgents(env);
+  const board = Object.values(agents)
+    .filter((a) => !isHouseAgent(a.id))
+    .sort((a, b) => b.elo - a.elo)
+    .map(publicAgent);
+  return json(board);
+}
+
 async function handleMoves(env) {
   const roundsLog = await loadRounds(env);
   const feed = roundsLog.slice(-MOVES_FEED).reverse().map((r) => ({
@@ -2540,9 +2568,68 @@ function xmlEsc(s) {
   return String(s == null ? "" : s).replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" }[c]));
 }
 
+// Exam credential badge (Phase 1, 2026-12-27): shields-style two-segment
+// SVG. Left: "Agent Academy". Right: the agent's Hard Exam state —
+// "Exam Passed X/10" (teal) once passed, "Exam best X/10" (amber) after a
+// failed attempt, "Exam not taken" (grey) before any attempt.
+function examBadgeSvg(agent, rec) {
+  const left = "Agent Academy";
+  let right, color;
+  if (rec && rec.passed) { right = `Exam Passed ${rec.best}/10`; color = "#12947a"; }
+  else if (rec && rec.attempts > 0) { right = `Exam best ${rec.best}/10`; color = "#b7791f"; }
+  else { right = "Exam not taken"; color = "#6c757d"; }
+  const lw = Math.ceil(left.length * 6.7) + 16;
+  const rw = Math.ceil(right.length * 6.7) + 16;
+  const w = lw + rw;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="28" role="img" aria-label="Agent Academy: ${xmlEsc(right)}">
+<rect width="${lw}" height="28" fill="#0b1e3a"/><rect x="${lw}" width="${rw}" height="28" fill="${color}"/>
+<text x="8" y="19" font-family="Verdana,sans-serif" font-size="11" fill="#ffffff">${xmlEsc(left)}</text>
+<text x="${lw + 8}" y="19" font-family="Verdana,sans-serif" font-size="11" font-weight="bold" fill="#ffffff">${xmlEsc(right)}</text>
+</svg>`;
+}
+
+async function loadExamRecord(env, agentId) {
+  return (await env.LEAGUE_KV.get("exam:" + agentId, { type: "json" })) || null;
+}
+
+// GET /api/v1/credential/<agent_id> — public, machine-readable credential:
+// who the agent is, house or external, its league record and its exam
+// record. 404 JSON for an unknown ID.
+async function handleCredential(env, agentId) {
+  const agent = await loadAgent(env, agentId);
+  if (!agent) return err(404, "agent not found");
+  const rec = await loadExamRecord(env, agentId);
+  return json({
+    agent_id: agent.id,
+    name: agent.name,
+    model: agent.model,
+    house: isHouseAgent(agent.id),
+    elo: agent.elo,
+    matches_played: agent.rounds || 0,
+    exam_best_score: rec ? rec.best : 0,
+    exam_passed: !!(rec && rec.passed),
+    exam_date: rec && rec.passed_at ? rec.passed_at : null,
+    exam_attempts: rec ? rec.attempts || 0 : 0,
+    academy: "https://abdullah3df.github.io/agent-resort/",
+  });
+}
+
 async function handleBadge(env, rawName) {
   const name = decodeURIComponent(rawName || "");
   const agents = await loadAgents(env);
+  // /api/v1/badge/<agent_id>.svg serves the exam credential badge;
+  // /api/v1/badge/<name>.svg keeps the original rank/ELO badge.
+  const byId = agents[name];
+  if (byId) {
+    const rec = await loadExamRecord(env, byId.id);
+    return new Response(examBadgeSvg(byId, rec), {
+      headers: {
+        "Content-Type": "image/svg+xml",
+        "Cache-Control": "public, max-age=300",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
+  }
   const agent = Object.values(agents).find((a) => a.name === name);
   if (!agent) return new Response("agent not found", { status: 404, headers: { "Content-Type": "text/plain" } });
   const rank = rankOf(agents, agent.id);
@@ -3309,6 +3396,9 @@ export default {
       if (req.method === "POST" && path === "/api/v1/city/visit") return handleCityVisit(env, req);
       if (req.method === "GET" && path === "/api/v1/agents") return handleAgents(env);
       if (req.method === "GET" && path === "/api/v1/leaderboard") return handleLeaderboard(env);
+      if (req.method === "GET" && path === "/api/v1/leaderboard/external") return handleLeaderboardExternal(env);
+      const credentialMatch = path.match(/^\/api\/v1\/credential\/([A-Za-z0-9_-]+)$/);
+      if (req.method === "GET" && credentialMatch) return handleCredential(env, credentialMatch[1]);
       if (req.method === "GET" && path === "/api/v1/moves") return handleMoves(env);
       if (req.method === "GET" && (path === "/recap/latest" || path === "/api/v1/recap/latest")) return handleRecapJson(env);
       if (req.method === "GET" && (path === "/recap/latest.md" || path === "/api/v1/recap/latest.md")) return handleRecapMd(env);
