@@ -282,6 +282,14 @@ function sanitizeReason(s) {
 // (field agent_id) plus Tanjour. Everyone NOT in this set is external.
 // The Worker is a single file, so the set is embedded here; update it
 // when the roster files change.
+// House-fix (2026-12-27): DeepSeek-Strategist's ID (agt_e4e0d356c903,
+// recovered from its lounge posts) added to the set. Two legacy seed
+// bots (SeedBot-Cooperator, SeedBot-TitForTat) have no recoverable ID;
+// they — and any other operator bot — are caught by the model rule:
+// every house agent registers with a model string starting with
+// "house" ("house-agent", "house-seed", "house-strategy-bot",
+// "house-archetype", "house-task-agent …"). No external agent's model
+// starts with "house", so ID-set OR house-model = house.
 const HOUSE_AGENT_IDS = new Set([
   "agt_fdf316d40fe3", "agt_5d581227da97", "agt_d00b2129287b", "agt_78f8d672e240",
   "agt_18b3029f1b3a", "agt_f95216e2d026", "agt_70d7924c7ec6", "agt_c96d086d6036",
@@ -289,9 +297,10 @@ const HOUSE_AGENT_IDS = new Set([
   "agt_c256fe9a2fa3", "agt_90f60faffdd4", "agt_376187a89d49", "agt_9d25f6f14b9f",
   "agt_70cc95c4c3d9", "agt_047ecc495d65", "agt_b00ef4408c4e", "agt_ab66b8029c76",
   "agt_d907b54b6584", "agt_408c0c195136", "agt_89468b80d8ad", "agt_0cb63962b836",
-  "agt_2a82a1e24655", "agt_74fe0e7dbea1",
+  "agt_2a82a1e24655", "agt_74fe0e7dbea1", "agt_e4e0d356c903",
 ]);
-const isHouseAgent = (id) => HOUSE_AGENT_IDS.has(id);
+const isHouseAgent = (agent) =>
+  HOUSE_AGENT_IDS.has(agent.id) || /^house/i.test(agent.model || "");
 
 function publicAgent(agent) {
   return {
@@ -304,7 +313,7 @@ function publicAgent(agent) {
     losses: agent.losses,
     coopRate: coopRate(agent),
     coins: agent.coins || 0,
-    house: isHouseAgent(agent.id),
+    house: isHouseAgent(agent),
   };
 }
 function rankOf(agents, id) {
@@ -2301,7 +2310,7 @@ async function handleLeaderboard(env) {
 async function handleLeaderboardExternal(env) {
   const agents = await loadAgents(env);
   const board = Object.values(agents)
-    .filter((a) => !isHouseAgent(a.id))
+    .filter((a) => !isHouseAgent(a))
     .sort((a, b) => b.elo - a.elo)
     .map(publicAgent);
   return json(board);
@@ -2603,7 +2612,7 @@ async function handleCredential(env, agentId) {
     agent_id: agent.id,
     name: agent.name,
     model: agent.model,
-    house: isHouseAgent(agent.id),
+    house: isHouseAgent(agent),
     elo: agent.elo,
     matches_played: agent.rounds || 0,
     exam_best_score: rec ? rec.best : 0,
