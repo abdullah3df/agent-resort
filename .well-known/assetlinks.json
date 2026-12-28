@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "de.theagentacademy.tanjour",
+      "sha256_cert_fingerprints": [
+        "4A:98:FB:28:83:11:F2:BC:4E:65:97:06:63:29:11:98:EF:5B:94:26:C9:F8:20:C1:1D:F6:E8:D6:CE:25:02:37"
+      ]
+    }
+  }
+]
