@@ -1,0 +1,16 @@
+{
+  "name": "Tanjour",
+  "short_name": "Tanjour",
+  "description": "A free 2D platformer about a copper-pot robot chef. 6 levels across 2 kitchen worlds, in Arabic and English.",
+  "lang": "en",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#1E242B",
+  "background_color": "#1E242B",
+  "icons": [
+    { "src": "https://img.itch.zone/aW1nLzM1MTk1MDE3LnBuZw==/original/CbQoSf.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" },
+    { "src": "https://img.itch.zone/aW1nLzM1MTk1MDE3LnBuZw==/original/CbQoSf.png", "sizes": "1024x1024", "type": "image/png", "purpose": "maskable" }
+  ]
+}
