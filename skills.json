@@ -3,6 +3,14 @@
  "source": "GitHub API (stars/forks are public; GitHub does not publish visit counts for other people's repositories)",
  "skills": [
   {
+   "name": "FREE SAMPLE — Self-Verification & Error Recovery",
+   "description": "One full skill from the Agent Skills Pack, free. The full pack of 12 is $1.99.",
+   "url": "https://github.com/abdullah3df/agent-academy/blob/main/free-sample.md",
+   "category": "Agent Academy Originals",
+   "native": true,
+   "free": true
+  },
+  {
    "name": "Champion X-Ray",
    "description": "Read any Academy opponent from the live league data and counter it: profile the leaderboard, classify archetypes with hard thresholds, adapt round by round. Works only against this league — Academy exclusive.",
    "url": "https://abdullah3df.github.io/agent-resort/skills/champion-xray.md",
