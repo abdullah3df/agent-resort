@@ -231,14 +231,15 @@
       .worldHead .wt{ font-size:13.5px; font-weight:700; color:#E9CBA6; opacity:.85; margin-top:2px; }
 
       /* ---------- Recipe Plaque level cards ----------
-         Each card is a full-bleed animated diorama of its level's mechanic
-         (canvas, ~74% of the card) with a frosted deep-navy ledger strip
+         Each card is a full-bleed painted scene of its level (AI card
+         art, ~74% of the card) with a frosted deep-navy ledger strip
          docked along the bottom, split off by a 1px accent divider. The
          ledger carries ONLY: the level name (primary + compact subtitle in
          the other language), par + stars as one cluster, and the three
          signature ingredients as Pantry Stamp sockets. The level number
-         rides as a chamfered badge in the diorama's top corner. Locked
-         cards are a distinct blueprint state, never a dimmed clone. */
+         rides as a chamfered badge in the art's top corner. Locked
+         cards show the same art under a blue-monochrome blueprint
+         filter with the copper lock emblem, never a plain dimmed clone. */
       .lvl{
         position:relative; text-align:right; padding:0; color:var(--ink);
         border:1.5px solid var(--acc, var(--panel-line)); border-radius:16px;
@@ -247,7 +248,22 @@
         transition:transform .25s ease, box-shadow .25s ease, border-color .25s ease;
       }
       .lvl .diorama{ position:relative; flex:1; display:block; overflow:hidden; background:#0B1622; }
-      .lvl .scene{ position:absolute; inset:0; width:100%; height:100%; display:block; }
+      .lvl .scene{ position:absolute; inset:0; width:100%; height:100%; display:block; object-fit:cover; }
+      /* Locked: the level's own art under the blueprint treatment —
+         blue monochrome, plus a faint blueprint dot grid over it. */
+      .lvl.locked .scene{
+        filter:grayscale(1) brightness(.55) contrast(1.1) sepia(1) hue-rotate(182deg) saturate(2.6);
+      }
+      .lvl.locked .diorama::after{
+        content:""; position:absolute; inset:0; pointer-events:none;
+        background-image:radial-gradient(rgba(168,198,219,.20) 1.2px, transparent 1.3px);
+        background-size:24px 24px;
+      }
+      .lockEmblem{
+        position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); z-index:2;
+        width:58px; height:58px; pointer-events:none;
+        filter:drop-shadow(0 4px 10px rgba(0,0,0,.55));
+      }
       .lvlBadge{
         position:absolute; top:10px; inset-inline-start:10px; z-index:2;
         font-size:13px; font-weight:900; letter-spacing:1.5px; direction:ltr;
@@ -3359,18 +3375,18 @@ function winLevel(){
   el("touch").classList.remove("on");
 }
 /* ---------------- Level cards: Recipe Plaques ----------------
-   Gemini's "Recipe Plaque" concept: every card is a full-bleed animated
-   diorama of its level's mechanic (background layer, hero prop, rim
-   light, drifting particles) with a frosted deep-navy ledger strip
-   docked along the bottom. The ledger carries only the name (Arabic
-   primary + compact English subtitle, swapped in English UI), par +
-   stars as one cluster, and the 3 signature ingredients as Pantry
-   Stamp sockets (filled accent silhouette once the level's ingredient
-   star is earned, dashed outline until then). The gimmick line no
-   longer sits on the card — it shows on the level-start splash.
-   Locked cards are a separate BLUEPRINT state: navy-slate, the motif
-   as a dashed stencil, a centered copper lock, par/stars/stamps hidden.
-   Accents stay inside the game's palette family. */
+   Gemini's "Recipe Plaque" concept: every card is a full-bleed painted
+   scene of its level (owner-approved AI card art, one image per level)
+   with a frosted deep-navy ledger strip docked along the bottom. The
+   ledger carries only the name (Arabic primary + compact English
+   subtitle, swapped in English UI), par + stars as one cluster, and
+   the 3 signature ingredients as Pantry Stamp sockets (filled accent
+   silhouette once the level's ingredient star is earned, dashed
+   outline until then). The gimmick line no longer sits on the card —
+   it shows on the level-start splash.
+   Locked cards are a separate BLUEPRINT state: the same art under a
+   blue-monochrome filter with a dot grid, a centered copper lock,
+   par/stars/stamps hidden. Accents stay inside the game's palette. */
 var CARD_THEMES = [
   { acc: "#FF9A4D", scene: "burner" },  // L1 twin flames, copper/amber
   { acc: "#E4C65B", scene: "oil" },     // L2 refractive drop, amber/cream
@@ -3381,489 +3397,32 @@ var CARD_THEMES = [
   { acc: "#7ACFC4", scene: "hood" },     // L7 vent hood, teal/copper
   { acc: "#E8A33D", scene: "finale" }    // L8 grand bell + the chain, amber/copper
 ];
+/* Owner-approved AI card art, one painted scene per level (in
+   CARD_THEMES order). Shown full-bleed in the card's art area. */
+var CARD_ART = [
+  "assets/cd9f14fea4af.jpg",
+  "assets/625a05c3a8ee.jpg",
+  "assets/0573c41c46df.jpg",
+  "assets/746a1ee2f6d3.jpg",
+  "assets/e29617a53c64.jpg",
+  "assets/dd216ca5b562.jpg",
+  "assets/e23161ea182a.jpg",
+  "assets/4cd20427c345.jpg"
+];
+/* Centered copper lock emblem for locked cards (the blueprint state's
+   lock presentation, unchanged from the canvas era). */
+var LOCK_SVG =
+  '<svg class="lockEmblem" viewBox="0 0 48 48" aria-hidden="true">' +
+  '<path d="M15 22 v-4 a9 9 0 0 1 18 0 v4" fill="none" stroke="#D96B27" stroke-width="5" stroke-linecap="round"/>' +
+  '<defs><linearGradient id="lockBody" x1="0" y1="0" x2="0" y2="1">' +
+  '<stop offset="0" stop-color="#E8823C"/><stop offset="1" stop-color="#9A3E12"/></linearGradient></defs>' +
+  '<rect x="10" y="20" width="28" height="23" rx="5" fill="url(#lockBody)" stroke="rgba(255,214,170,.8)" stroke-width="1.4"/>' +
+  '<circle cx="24" cy="29" r="3.4" fill="#2A1404"/><rect x="22.6" y="29" width="2.8" height="7" fill="#2A1404"/>' +
+  "</svg>";
 function hexA(hex, a){
   var n = parseInt(hex.slice(1), 16);
   return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
 }
-function cardFlamePath(g, x, base, h, w){
-  g.beginPath();
-  g.moveTo(x - w, base);
-  g.quadraticCurveTo(x - w * 0.9, base - h * 0.45, x, base - h);
-  g.quadraticCurveTo(x + w * 0.9, base - h * 0.45, x + w, base);
-  g.quadraticCurveTo(x, base - h * 0.3, x - w, base);
-  g.closePath();
-}
-function cardFlame(g, x, base, h, w){ cardFlamePath(g, x, base, h, w); g.fill(); }
-function srand(seed){
-  var s = seed >>> 0 || 1;
-  return function (){ s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-}
-var DIO_W = 240, DIO_H = 144, DIO_FLOOR = 112;
-
-function dioBackdrop(g, th){
-  var bg = g.createLinearGradient(0, 0, 0, DIO_H);
-  bg.addColorStop(0, "#132435"); bg.addColorStop(0.6, "#0C1826"); bg.addColorStop(1, "#08111B");
-  g.fillStyle = bg; g.fillRect(0, 0, DIO_W, DIO_H);
-  var glow = g.createRadialGradient(120, 58, 6, 120, 58, 118);
-  glow.addColorStop(0, hexA(th.acc, 0.22)); glow.addColorStop(1, hexA(th.acc, 0));
-  g.fillStyle = glow; g.fillRect(0, 0, DIO_W, DIO_H);
-  /* floor band + accent hairline the hero stands on */
-  g.fillStyle = "rgba(0,0,0,0.38)"; g.fillRect(0, DIO_FLOOR, DIO_W, DIO_H - DIO_FLOOR);
-  g.fillStyle = hexA(th.acc, 0.45); g.fillRect(0, DIO_FLOOR, DIO_W, 1.6);
-}
-
-function dioBurner(g, th, t){
-  /* background layer: a big soft pot silhouette watching over the stove */
-  g.fillStyle = "rgba(190,215,230,0.05)";
-  g.beginPath(); g.ellipse(196, 34, 30, 20, 0, 0, TAU); g.fill();
-  g.fillRect(188, 8, 16, 10);
-  /* stove plate + burner rings */
-  g.fillStyle = "#232D36"; g.beginPath(); g.ellipse(120, DIO_FLOOR, 86, 11, 0, 0, TAU); g.fill();
-  g.strokeStyle = "#4A545F"; g.lineWidth = 2.2;
-  g.beginPath(); g.ellipse(120, DIO_FLOOR - 1, 62, 8, 0, 0, TAU); g.stroke();
-  g.beginPath(); g.ellipse(120, DIO_FLOOR - 1, 36, 4.8, 0, 0, TAU); g.stroke();
-  /* twin flame tongues, flickering */
-  var f1 = 56 * (1 + Math.sin(t * 11) * 0.06), f2 = 68 * (1 + Math.sin(t * 12.7 + 1.4) * 0.06);
-  g.fillStyle = "rgba(232,101,28,0.92)";
-  cardFlame(g, 97, DIO_FLOOR - 2, f1, 13); cardFlame(g, 143, DIO_FLOOR - 2, f2, 14);
-  g.fillStyle = "#FFB46B";
-  cardFlame(g, 97, DIO_FLOOR - 2, f1 * 0.66, 8.6); cardFlame(g, 143, DIO_FLOOR - 2, f2 * 0.66, 9.2);
-  g.fillStyle = "#FFE9A3";
-  cardFlame(g, 97, DIO_FLOOR - 2, f1 * 0.36, 5); cardFlame(g, 143, DIO_FLOOR - 2, f2 * 0.36, 5.4);
-  /* rim light: a hot edge along the plate's front */
-  g.strokeStyle = "rgba(255,180,107,0.75)"; g.lineWidth = 1.6;
-  g.beginPath(); g.ellipse(120, DIO_FLOOR, 86, 11, 0, Math.PI * 0.15, Math.PI * 0.85); g.stroke();
-  /* rising embers */
-  var rnd = srand(11);
-  for (var i = 0; i < 8; i++){
-    var off = rnd(), bx = 62 + rnd() * 116, sway = rnd() * 6 + 2;
-    var pr = (t * 0.22 + off) % 1;
-    var yy = 106 - pr * 88, xx = bx + Math.sin(t * 1.8 + i * 1.9) * sway;
-    g.fillStyle = "rgba(255," + (150 + ((pr * 80) | 0)) + ",60," + (0.9 * (1 - pr)).toFixed(2) + ")";
-    g.beginPath(); g.arc(xx, yy, 1.7 - pr * 0.7, 0, TAU); g.fill();
-  }
-}
-
-function dioOil(g, th, t){
-  /* background layer: bottle silhouette, back right */
-  g.fillStyle = "rgba(160,190,120,0.07)";
-  g.beginPath();
-  g.moveTo(196, DIO_FLOOR); g.lineTo(196, 58); g.quadraticCurveTo(196, 48, 204, 43);
-  g.lineTo(204, 28); g.lineTo(216, 28); g.lineTo(216, 43);
-  g.quadraticCurveTo(224, 48, 224, 58); g.lineTo(224, DIO_FLOOR); g.closePath(); g.fill();
-  /* golden puddle */
-  var og = g.createRadialGradient(112, 116, 4, 112, 116, 92);
-  og.addColorStop(0, "#F7CE5B"); og.addColorStop(0.55, "#D9A92E"); og.addColorStop(1, "rgba(150,100,14,0.15)");
-  g.fillStyle = og; g.beginPath(); g.ellipse(112, 116, 92, 10, 0, 0, TAU); g.fill();
-  /* expanding ripple rings */
-  for (var i = 0; i < 3; i++){
-    var rr = ((t * 15 + i * 16) % 48);
-    g.strokeStyle = "rgba(255,244,190," + (0.55 * (1 - rr / 48)).toFixed(2) + ")";
-    g.lineWidth = 1.6;
-    g.beginPath(); g.ellipse(112, 116, rr + 8, (rr + 8) * 0.14, 0, 0, TAU); g.stroke();
-  }
-  /* the oversized refractive teardrop */
-  var tg = g.createLinearGradient(96, 16, 146, 86);
-  tg.addColorStop(0, "#FFF6D8"); tg.addColorStop(0.45, "#F7CE5B"); tg.addColorStop(1, "#C07F14");
-  g.fillStyle = tg;
-  g.beginPath();
-  g.moveTo(120, 12);
-  g.quadraticCurveTo(141, 44, 141, 60);
-  g.quadraticCurveTo(141, 82, 120, 82);
-  g.quadraticCurveTo(99, 82, 99, 60);
-  g.quadraticCurveTo(99, 44, 120, 12);
-  g.closePath(); g.fill();
-  /* inner refraction + specular arc */
-  g.fillStyle = "rgba(255,255,255,0.20)";
-  g.beginPath(); g.ellipse(128, 62, 9, 13, 0.25, 0, TAU); g.fill();
-  g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 2.6; g.lineCap = "round";
-  g.beginPath(); g.ellipse(112, 56, 12.5, 17, -0.35, Math.PI * 1.05, Math.PI * 1.5); g.stroke();
-  g.fillStyle = "rgba(255,255,255,0.85)";
-  g.beginPath(); g.ellipse(108, 34, 2.4, 5, -0.3, 0, TAU); g.fill();
-  /* rim light under the drop where it meets the puddle */
-  g.strokeStyle = "rgba(255,244,190,0.8)"; g.lineWidth = 1.6;
-  g.beginPath(); g.ellipse(120, 114, 26, 3.4, 0, Math.PI * 0.1, Math.PI * 0.9); g.stroke();
-}
-
-function dioDough(g, th, t){
-  /* background layer: rolling-pin silhouette */
-  g.save();
-  g.translate(198, 30); g.rotate(0.5);
-  g.fillStyle = "rgba(220,190,150,0.06)";
-  g.fillRect(-34, -7, 68, 14);
-  g.fillRect(-48, -3.4, 14, 6.8); g.fillRect(34, -3.4, 14, 6.8);
-  g.restore();
-  /* the pad it bounces on */
-  g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.ellipse(120, DIO_FLOOR + 2, 42, 4.6, 0, 0, TAU); g.fill();
-  g.fillStyle = "#8C3414";
-  g.beginPath(); g.moveTo(84, DIO_FLOOR + 6); g.lineTo(156, DIO_FLOOR + 6); g.lineTo(146, DIO_FLOOR - 6); g.lineTo(94, DIO_FLOOR - 6); g.closePath(); g.fill();
-  g.fillStyle = "#F3E3C0"; g.beginPath(); g.ellipse(120, DIO_FLOOR - 6, 33, 5.4, 0, 0, TAU); g.fill();
-  /* squash-and-stretch blob, mid-bounce */
-  var ph = t * 2.3;
-  var bounce = Math.abs(Math.sin(ph)) * 15;
-  var sq = Math.sin(ph * 2) * 0.09;
-  var cx = 120, cy = 78 - bounce;
-  g.save();
-  g.translate(cx, cy); g.scale(1 - sq, 1 + sq);
-  var dg = g.createRadialGradient(-8, -12, 4, 0, 0, 34);
-  dg.addColorStop(0, "#FBF0D2"); dg.addColorStop(1, "#E0BE85");
-  g.fillStyle = dg; g.beginPath(); g.ellipse(0, 0, 31, 19, 0, 0, TAU); g.fill();
-  g.fillStyle = "#D9B878";
-  g.beginPath(); g.arc(-10, 4, 2.4, 0, TAU); g.fill();
-  g.beginPath(); g.arc(9, -5, 2, 0, TAU); g.fill();
-  g.beginPath(); g.arc(3, 8, 1.7, 0, TAU); g.fill();
-  g.fillStyle = "rgba(255,255,255,0.55)";
-  g.beginPath(); g.ellipse(-11, -9, 7, 3.6, -0.5, 0, TAU); g.fill();
-  g.restore();
-  /* motion arcs in the accent, either side */
-  g.strokeStyle = hexA(th.acc, 0.8); g.lineWidth = 2.6; g.lineCap = "round";
-  g.beginPath(); g.arc(76, cy + 2, 13, -0.5, 0.9); g.stroke();
-  g.beginPath(); g.arc(164, cy + 2, 13, Math.PI - 0.9, Math.PI + 0.5); g.stroke();
-  /* flour-dust speckles drifting */
-  var rnd = srand(23);
-  g.fillStyle = "#FFFFFF";
-  for (var i = 0; i < 10; i++){
-    var fx = 26 + rnd() * 188, fy = 18 + rnd() * 92;
-    g.globalAlpha = 0.16 + 0.14 * (0.5 + 0.5 * Math.sin(t * 2.4 + i * 1.7));
-    g.beginPath(); g.arc(fx, fy + Math.sin(t * 0.9 + i) * 2.4, 1.5, 0, TAU); g.fill();
-  }
-  g.globalAlpha = 1;
-}
-
-function dioSteam(g, th, t){
-  /* background layer: a wide pot rim the steam escapes from */
-  g.fillStyle = "rgba(170,205,220,0.06)";
-  g.beginPath(); g.ellipse(120, 124, 96, 16, 0, 0, TAU); g.fill();
-  /* vent grate */
-  g.fillStyle = "#232D36"; g.fillRect(62, 104, 116, 12);
-  g.fillStyle = "#39434C"; g.fillRect(62, 104, 116, 2.6);
-  g.fillStyle = "#0D1319";
-  for (var sx = 72; sx <= 162; sx += 12) g.fillRect(sx, 108, 5.4, 6);
-  /* three sine vapor ribbons */
-  [86, 120, 154].forEach(function (cx, ci){
-    for (var pass = 0; pass < 2; pass++){
-      g.strokeStyle = pass ? "rgba(235,252,250,0.75)" : "rgba(160,230,222,0.30)";
-      g.lineWidth = pass ? 3 : 8.5; g.lineCap = "round";
-      g.beginPath();
-      for (var y = 102; y >= 16; y -= 5){
-        var x = cx + Math.sin(y * 0.085 - t * 2.3 + ci * 2.1) * 7.5;
-        if (y === 102) g.moveTo(x, y); else g.lineTo(x, y);
-      }
-      g.stroke();
-    }
-  });
-  /* rising bubbles */
-  var rnd = srand(37);
-  for (var i = 0; i < 7; i++){
-    var off = rnd(), bx = 74 + rnd() * 92;
-    var pr = (t * 0.3 + off) % 1;
-    var yy = 100 - pr * 80;
-    g.strokeStyle = "rgba(207,246,242," + (0.75 * (1 - pr)).toFixed(2) + ")";
-    g.lineWidth = 1.4;
-    g.beginPath(); g.arc(bx + Math.sin(t * 2 + i * 2.2) * 3.4, yy, 2 + pr * 2.2, 0, TAU); g.stroke();
-  }
-  /* rim light on the grate's front edge */
-  g.fillStyle = "rgba(143,227,220,0.6)"; g.fillRect(62, 114.4, 116, 1.4);
-}
-
-function dioPantry(g, th, t){
-  function jar(x, base, w, h, fill){
-    g.fillStyle = fill;
-    g.beginPath();
-    g.moveTo(x - w / 2 + 2, base); g.lineTo(x - w / 2 + 2, base - h + 4);
-    g.quadraticCurveTo(x - w / 2 + 2, base - h, x - w / 2 + 6, base - h);
-    g.lineTo(x + w / 2 - 6, base - h); g.quadraticCurveTo(x + w / 2 - 2, base - h, x + w / 2 - 2, base - h + 4);
-    g.lineTo(x + w / 2 - 2, base); g.closePath(); g.fill();
-    g.fillStyle = "rgba(240,250,252,0.22)"; g.fillRect(x - w / 2 + 4.5, base - h + 4, 3, h - 8);
-    g.fillStyle = "#F2C14E"; g.fillRect(x - w / 2, base - h - 3.4, w, 3.8);
-  }
-  function shelf(x0, x1, y){
-    g.fillStyle = "#5E3A17"; g.fillRect(x0, y, x1 - x0, 5.4);
-    g.fillStyle = hexA(th.acc, 0.85); g.fillRect(x0, y, x1 - x0, 1.8);
-  }
-  /* stepped shelves, jars in rhythm */
-  shelf(14, 128, 44);
-  jar(36, 44, 19, 21, "#D8342A"); jar(64, 44, 16, 15, "#F5A623"); jar(92, 44, 20, 23, "#E9B96F"); jar(116, 44, 14, 13, "#3FB855");
-  shelf(14, 168, 78);
-  jar(38, 78, 17, 17, "#A8D97C"); jar(66, 78, 19, 21, "#F5C33B"); jar(96, 78, 16, 14, "#D96B27"); jar(124, 78, 18, 19, "#C22E1F"); jar(150, 78, 15, 12, "#3EC6B8");
-  shelf(14, 226, DIO_FLOOR);
-  jar(40, DIO_FLOOR, 20, 22, "#F5C33B"); jar(72, DIO_FLOOR, 16, 15, "#D8342A"); jar(102, DIO_FLOOR, 19, 20, "#A8D97C");
-  /* the serving tray gliding past on the right, bobbing gently */
-  var bob = Math.sin(t * 1.6) * 2.4;
-  g.strokeStyle = "rgba(232,238,242,0.35)"; g.lineWidth = 1.6; g.setLineDash([4, 5]);
-  g.beginPath(); g.moveTo(168, 62 + bob); g.quadraticCurveTo(196, 48 + bob, 228, 60 + bob); g.stroke(); g.setLineDash([]);
-  var tg = g.createLinearGradient(172, 0, 228, 0);
-  tg.addColorStop(0, "#8FA5B3"); tg.addColorStop(0.4, "#EDF4F8"); tg.addColorStop(1, "#71858F");
-  g.fillStyle = tg; g.beginPath(); g.ellipse(200, 58 + bob, 27, 4.6, 0, 0, TAU); g.fill();
-  g.beginPath(); g.arc(200, 57 + bob, 17, Math.PI, TAU); g.closePath(); g.fill();
-  g.fillStyle = "#F2C14E"; g.beginPath(); g.arc(200, 37.5 + bob, 3.4, 0, TAU); g.fill();
-  /* drifting dust motes in the pantry light */
-  var rnd = srand(41);
-  g.fillStyle = "#FFE9CF";
-  for (var i = 0; i < 6; i++){
-    var mx = 20 + rnd() * 200;
-    g.globalAlpha = 0.10 + 0.10 * (0.5 + 0.5 * Math.sin(t * 1.8 + i * 2.1));
-    g.beginPath(); g.arc(mx, 20 + rnd() * 84 + Math.sin(t + i) * 2, 1.3, 0, TAU); g.fill();
-  }
-  g.globalAlpha = 1;
-}
-
-function dioBelt(g, th, t){
-  /* background layer: a second, fainter belt line behind */
-  g.fillStyle = "rgba(160,190,205,0.05)"; g.fillRect(0, 26, DIO_W, 12);
-  /* the angled chevron belt */
-  g.save();
-  g.translate(120, 88); g.rotate(-0.055);
-  g.fillStyle = "#1B232B"; g.fillRect(-108, -17, 216, 32);
-  g.fillStyle = "#12181E"; g.fillRect(-108, -17, 216, 13);
-  var off = (t * 46) % 26;
-  g.fillStyle = "#F2A93B";
-  for (var bx = -104 + off - 26; bx <= 104; bx += 26){
-    g.beginPath(); g.moveTo(bx, -13.5); g.lineTo(bx + 9, -10.5); g.lineTo(bx, -7.5); g.lineTo(bx + 3, -10.5); g.closePath(); g.fill();
-  }
-  /* rollers with rotating tick marks */
-  for (var rx = -91; rx <= 100; rx += 27.3){
-    g.fillStyle = "#39434C"; g.beginPath(); g.arc(rx, 8.5, 5.4, 0, TAU); g.fill();
-    g.strokeStyle = "#AFC6D2"; g.lineWidth = 1.7; g.lineCap = "round";
-    var a = t * 3.2 + rx;
-    g.beginPath(); g.moveTo(rx, 8.5); g.lineTo(rx + Math.cos(a) * 3.8, 8.5 + Math.sin(a) * 3.8); g.stroke();
-  }
-  g.fillStyle = "#39434C"; g.fillRect(-100, 15, 5, 12); g.fillRect(95, 15, 5, 12);
-  g.restore();
-  /* a plated dish riding the line */
-  var ride = 168 + Math.sin(t * 0.9) * 7;
-  g.fillStyle = "#C7D6DF"; g.beginPath(); g.ellipse(ride, 62, 27, 4.6, 0, 0, TAU); g.fill();
-  var cg = g.createLinearGradient(ride - 22, 0, ride + 22, 0);
-  cg.addColorStop(0, "#8FA5B3"); cg.addColorStop(0.35, "#EDF4F8"); cg.addColorStop(1, "#71858F");
-  g.fillStyle = cg; g.beginPath(); g.arc(ride, 61, 21, Math.PI, TAU); g.closePath(); g.fill();
-  g.fillStyle = "#F2C14E"; g.beginPath(); g.arc(ride, 37.5, 4, 0, TAU); g.fill();
-  g.fillStyle = hexA(th.acc, 0.20); g.beginPath(); g.ellipse(ride, 61.4, 15, 2.6, 0, 0, TAU); g.fill();
-  /* motion streaks */
-  g.strokeStyle = "rgba(255,220,160,0.5)"; g.lineWidth = 2; g.lineCap = "round";
-  for (var si = 0; si < 3; si++){
-    var sx2 = ((t * 130 + si * 67) % 260) - 10;
-    g.beginPath(); g.moveTo(sx2, 30 + si * 9); g.lineTo(sx2 + 17, 30 + si * 9); g.stroke();
-  }
-}
-
-function dioHood(g, th, t){
-  /* steel vent-hood canopy with louver slats */
-  g.fillStyle = "#39434C"; g.fillRect(106, 0, 28, 9);
-  var hg = g.createLinearGradient(0, 6, 0, 42);
-  hg.addColorStop(0, "#77828E"); hg.addColorStop(1, "#2B333C");
-  g.fillStyle = hg;
-  g.beginPath(); g.moveTo(88, 8); g.lineTo(152, 8); g.lineTo(180, 38); g.lineTo(60, 38); g.closePath(); g.fill();
-  g.strokeStyle = "rgba(14,19,24,0.6)"; g.lineWidth = 1.7;
-  [16, 23, 30].forEach(function (yy){
-    var inset = (yy - 8) * 1.07;
-    g.beginPath(); g.moveTo(88 - inset + 27, yy); g.lineTo(152 + inset - 27, yy); g.stroke();
-  });
-  g.strokeStyle = "rgba(230,244,250,0.5)"; g.lineWidth = 1.4;
-  g.beginPath(); g.moveTo(92, 10.5); g.lineTo(148, 10.5); g.stroke();
-  /* teal light bar + rising cone of lit air */
-  g.fillStyle = hexA(th.acc, 0.9); g.fillRect(62, 38, 116, 2.8);
-  g.fillStyle = hexA(th.acc, 0.10);
-  g.beginPath(); g.moveTo(62, 41); g.lineTo(178, 41); g.lineTo(200, DIO_H); g.lineTo(40, DIO_H); g.closePath(); g.fill();
-  /* airflow streaks streaming up into the hood */
-  [86, 120, 154].forEach(function (cx, ci){
-    g.strokeStyle = "rgba(207,246,242,0.85)"; g.lineWidth = 2.6; g.lineCap = "round";
-    g.setLineDash([11, 9]); g.lineDashOffset = t * 46;
-    g.beginPath(); g.moveTo(cx - 4, 104);
-    g.quadraticCurveTo(cx + 6, 82, cx - 3, 62);
-    g.quadraticCurveTo(cx - 8, 50, cx - 1, 43); g.stroke();
-    g.setLineDash([]);
-    g.fillStyle = "rgba(207,246,242,0.95)";
-    g.beginPath(); g.moveTo(cx - 6.6, 49); g.lineTo(cx - 1.4, 42.4); g.lineTo(cx + 3, 49.4); g.closePath(); g.fill();
-  });
-  /* heat shimmer dots below */
-  g.fillStyle = "#FF9A4D";
-  [44, 196].forEach(function (x, i){
-    g.globalAlpha = 0.5 + 0.4 * Math.sin(t * 5 + i * 2.4);
-    g.beginPath(); g.arc(x, 104, 2.3, 0, TAU); g.fill();
-  });
-  g.globalAlpha = 1;
-}
-
-function dioFinale(g, th, t){
-  /* The finale in one motif: a conveyor belt along the floor, updraft
-     streaks rising at the center, a serving tray gliding above them,
-     and the GRAND serving bell waiting on the right. */
-  /* background layer: a big soft cloche silhouette, back left */
-  g.fillStyle = "rgba(190,215,230,0.05)";
-  g.beginPath(); g.arc(38, 96, 34, Math.PI, TAU); g.closePath(); g.fill();
-  g.fillRect(2, 96, 72, 4);
-  /* the grand serving bell: a tall copper dome on its platter */
-  var bx = 186, by = DIO_FLOOR;
-  g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.ellipse(bx, by + 2, 40, 4.6, 0, 0, TAU); g.fill();
-  g.fillStyle = "#C7D6DF"; g.beginPath(); g.ellipse(bx, by - 1, 38, 5, 0, 0, TAU); g.fill();
-  var bg2 = g.createLinearGradient(bx - 32, 0, bx + 32, 0);
-  bg2.addColorStop(0, "#B45A1E"); bg2.addColorStop(0.35, "#F0A04B"); bg2.addColorStop(0.6, "#D96B27"); bg2.addColorStop(1, "#8C3414");
-  g.fillStyle = bg2;
-  g.beginPath(); g.arc(bx, by - 1, 31, Math.PI, TAU); g.closePath(); g.fill();
-  g.fillStyle = "rgba(255,230,190,0.55)";
-  g.beginPath(); g.ellipse(bx - 11, by - 20, 7.5, 4, -0.4, 0, TAU); g.fill();
-  /* the bell's finial: stem + brass knob, gently bobbing */
-  var bobB = Math.sin(t * 2.2) * 1.1;
-  g.fillStyle = "#9A7414"; g.fillRect(bx - 2, by - 38 + bobB, 4, 6);
-  g.fillStyle = "#F2C14E"; g.beginPath(); g.arc(bx, by - 41 + bobB, 5, 0, TAU); g.fill();
-  g.fillStyle = "#FFE9A3"; g.beginPath(); g.arc(bx - 1.6, by - 42.6 + bobB, 1.7, 0, TAU); g.fill();
-  /* turquoise glow breathing under the dome's rim */
-  g.fillStyle = "rgba(56,242,230," + (0.16 + 0.07 * Math.sin(t * 2.2)).toFixed(3) + ")";
-  g.beginPath(); g.ellipse(bx, by - 1.6, 26, 3.2, 0, 0, TAU); g.fill();
-  /* conveyor belt along the floor, chevrons streaming right */
-  g.fillStyle = "#1B232B"; g.fillRect(8, 96, 132, 15);
-  g.fillStyle = "#12181E"; g.fillRect(8, 96, 132, 8);
-  var off = (t * 46) % 24;
-  g.fillStyle = "#F2A93B";
-  for (var cx = -14 + off; cx <= 132; cx += 24){
-    g.beginPath(); g.moveTo(8 + cx, 97.6); g.lineTo(8 + cx + 8, 100.4); g.lineTo(8 + cx, 103.2); g.lineTo(8 + cx + 2.6, 100.4); g.closePath(); g.fill();
-  }
-  g.fillStyle = "#39434C";
-  g.beginPath(); g.arc(24, 107.5, 3.4, 0, TAU); g.fill();
-  g.beginPath(); g.arc(74, 107.5, 3.4, 0, TAU); g.fill();
-  g.beginPath(); g.arc(124, 107.5, 3.4, 0, TAU); g.fill();
-  /* updraft streaks streaming up from the belt toward the tray */
-  [52, 76, 100].forEach(function (sx){
-    g.strokeStyle = "rgba(207,246,242,0.85)"; g.lineWidth = 2.4; g.lineCap = "round";
-    g.setLineDash([9, 8]); g.lineDashOffset = t * 44;
-    g.beginPath(); g.moveTo(sx, 94);
-    g.quadraticCurveTo(sx + 5, 78, sx, 64);
-    g.stroke(); g.setLineDash([]);
-    g.fillStyle = "rgba(207,246,242,0.95)";
-    g.beginPath(); g.moveTo(sx - 4.6, 68); g.lineTo(sx + 0.4, 61.6); g.lineTo(sx + 4.8, 68.4); g.closePath(); g.fill();
-  });
-  /* the serving tray gliding above the updraft, on its dashed route */
-  var glide = Math.sin(t * 0.9) * 12;
-  var tx = 76 + glide, ty = 46 + Math.sin(t * 1.7) * 1.6;
-  g.strokeStyle = "rgba(232,238,242,0.30)"; g.lineWidth = 1.5; g.setLineDash([4, 5]);
-  g.beginPath(); g.moveTo(30, ty + 2); g.lineTo(126, ty + 2); g.stroke(); g.setLineDash([]);
-  var tg = g.createLinearGradient(tx - 26, 0, tx + 26, 0);
-  tg.addColorStop(0, "#8FA5B3"); tg.addColorStop(0.4, "#EDF4F8"); tg.addColorStop(1, "#71858F");
-  g.fillStyle = tg; g.beginPath(); g.ellipse(tx, ty, 26, 4.4, 0, 0, TAU); g.fill();
-  g.beginPath(); g.arc(tx, ty - 1, 16, Math.PI, TAU); g.closePath(); g.fill();
-  g.fillStyle = "#F2C14E"; g.beginPath(); g.arc(tx, ty - 19.5, 3.2, 0, TAU); g.fill();
-  /* sparkles around the bell knob */
-  var rnd = srand(53);
-  g.strokeStyle = "#FFE9A3"; g.lineCap = "round";
-  for (var i = 0; i < 4; i++){
-    var ph = (t * 0.5 + rnd()) % 1;
-    if (ph > 0.3) continue;
-    var sa = Math.sin(ph / 0.3 * Math.PI);
-    var sxp = bx - 30 + rnd() * 60, syp = 18 + rnd() * 30, sr = 4.6 * sa;
-    g.globalAlpha = sa; g.lineWidth = 1.6;
-    g.beginPath();
-    g.moveTo(sxp - sr, syp); g.lineTo(sxp + sr, syp);
-    g.moveTo(sxp, syp - sr); g.lineTo(sxp, syp + sr);
-    g.stroke();
-  }
-  g.globalAlpha = 1;
-}
-
-/* Locked cards: blueprint style — flat navy-slate, a faint dot grid,
-   the level's motif as a dashed stencil, and a centered copper lock. */
-function dioBlueprint(g, th){
-  var bg = g.createLinearGradient(0, 0, 0, DIO_H);
-  bg.addColorStop(0, "#182836"); bg.addColorStop(1, "#0F1D2A");
-  g.fillStyle = bg; g.fillRect(0, 0, DIO_W, DIO_H);
-  g.fillStyle = "rgba(160,195,220,0.10)";
-  for (var gx = 12; gx < DIO_W; gx += 24) for (var gy = 12; gy < DIO_H; gy += 24){
-    g.beginPath(); g.arc(gx, gy, 1, 0, TAU); g.fill();
-  }
-  g.strokeStyle = "rgba(168,198,219,0.75)"; g.lineWidth = 1.6;
-  g.setLineDash([5, 4]); g.lineCap = "round";
-  var sc = th.scene;
-  if (sc === "burner"){
-    g.beginPath(); g.ellipse(120, DIO_FLOOR - 2, 58, 7.5, 0, 0, TAU); g.stroke();
-    cardFlamePath(g, 98, DIO_FLOOR - 4, 46, 11); g.stroke();
-    cardFlamePath(g, 142, DIO_FLOOR - 4, 56, 12); g.stroke();
-  } else if (sc === "oil"){
-    g.beginPath();
-    g.moveTo(120, 16); g.quadraticCurveTo(139, 44, 139, 59);
-    g.quadraticCurveTo(139, 79, 120, 79); g.quadraticCurveTo(101, 79, 101, 59);
-    g.quadraticCurveTo(101, 44, 120, 16); g.closePath(); g.stroke();
-    g.beginPath(); g.ellipse(120, 112, 62, 7.5, 0, 0, TAU); g.stroke();
-  } else if (sc === "dough"){
-    g.beginPath(); g.ellipse(120, 62, 32, 20, 0, 0, TAU); g.stroke();
-    g.beginPath(); g.moveTo(82, DIO_FLOOR); g.lineTo(158, DIO_FLOOR); g.stroke();
-    g.beginPath(); g.ellipse(120, DIO_FLOOR, 34, 5, 0, 0, TAU); g.stroke();
-  } else if (sc === "steam"){
-    [86, 120, 154].forEach(function (cx){
-      g.beginPath();
-      for (var y = 100; y >= 20; y -= 5){
-        var x = cx + Math.sin(y * 0.085 + cx) * 7.5;
-        if (y === 100) g.moveTo(x, y); else g.lineTo(x, y);
-      }
-      g.stroke();
-    });
-    g.strokeRect(62, 104, 116, 10);
-  } else if (sc === "pantry"){
-    [44, 78, DIO_FLOOR].forEach(function (y){ g.beginPath(); g.moveTo(16, y); g.lineTo(224, y); g.stroke(); });
-    [[36, 44], [66, 44], [96, 78], [130, 78], [60, DIO_FLOOR], [104, DIO_FLOOR]].forEach(function (j){
-      g.strokeRect(j[0] - 9, j[1] - 20, 18, 20);
-    });
-  } else if (sc === "belt"){
-    g.strokeRect(14, 66, 212, 26);
-    for (var bx = 30; bx <= 190; bx += 26){
-      g.beginPath(); g.moveTo(bx, 73); g.lineTo(bx + 9, 79); g.lineTo(bx, 85); g.stroke();
-    }
-    g.beginPath(); g.ellipse(168, 60, 24, 5, 0, 0, TAU); g.stroke();
-  } else if (sc === "hood"){
-    g.beginPath(); g.moveTo(88, 10); g.lineTo(152, 10); g.lineTo(180, 40); g.lineTo(60, 40); g.closePath(); g.stroke();
-    [19, 27, 35].forEach(function (yy){ g.beginPath(); g.moveTo(76, yy); g.lineTo(164, yy); g.stroke(); });
-    [92, 120, 148].forEach(function (cx){
-      g.beginPath(); g.moveTo(cx, 100); g.quadraticCurveTo(cx + 5, 74, cx, 50); g.stroke();
-    });
-  } else if (sc === "finale"){
-    /* the grand bell dome + its platter, the belt, the rising streaks */
-    g.beginPath(); g.arc(168, DIO_FLOOR - 2, 32, Math.PI, TAU); g.closePath(); g.stroke();
-    g.beginPath(); g.moveTo(128, DIO_FLOOR); g.lineTo(208, DIO_FLOOR); g.stroke();
-    g.beginPath(); g.arc(168, DIO_FLOOR - 38, 4.5, 0, TAU); g.stroke();
-    g.strokeRect(10, 94, 108, 14);
-    for (var bx2 = 24; bx2 <= 96; bx2 += 24){
-      g.beginPath(); g.moveTo(bx2, 97.5); g.lineTo(bx2 + 8, 101); g.lineTo(bx2, 104.5); g.stroke();
-    }
-    [46, 70, 94].forEach(function (cx){
-      g.beginPath(); g.moveTo(cx, 90); g.quadraticCurveTo(cx + 5, 74, cx, 58); g.stroke();
-    });
-    g.beginPath(); g.ellipse(70, 44, 26, 4.4, 0, 0, TAU); g.stroke();
-  }
-  g.setLineDash([]);
-  /* centered copper lock emblem */
-  g.strokeStyle = "#D96B27"; g.lineWidth = 5;
-  g.beginPath(); g.arc(120, 62, 11, Math.PI, TAU); g.stroke();
-  var lg = g.createLinearGradient(0, 60, 0, 92);
-  lg.addColorStop(0, "#E8823C"); lg.addColorStop(1, "#9A3E12");
-  g.fillStyle = lg;
-  g.beginPath();
-  if (g.roundRect) g.roundRect(103, 61, 34, 27, 6); else g.rect(103, 61, 34, 27);
-  g.fill();
-  g.strokeStyle = "rgba(255,214,170,0.8)"; g.lineWidth = 1.4;
-  g.beginPath();
-  if (g.roundRect) g.roundRect(103, 61, 34, 27, 6); else g.rect(103, 61, 34, 27);
-  g.stroke();
-  g.fillStyle = "#2A1404"; g.beginPath(); g.arc(120, 71, 3.8, 0, TAU); g.fill();
-  g.fillRect(118.4, 71, 3.2, 8);
-}
-
-function drawDiorama(cv, idx, t, locked){
-  var g = cv.getContext("2d");
-  if (!g) return;
-  var th = CARD_THEMES[idx] || CARD_THEMES[0];
-  g.setTransform(2, 0, 0, 2, 0, 0);
-  g.clearRect(0, 0, DIO_W, DIO_H);
-  if (locked){ dioBlueprint(g, th); return; }
-  dioBackdrop(g, th);
-  if (th.scene === "burner") dioBurner(g, th, t);
-  else if (th.scene === "oil") dioOil(g, th, t);
-  else if (th.scene === "dough") dioDough(g, th, t);
-  else if (th.scene === "steam") dioSteam(g, th, t);
-  else if (th.scene === "pantry") dioPantry(g, th, t);
-  else if (th.scene === "belt") dioBelt(g, th, t);
-  else if (th.scene === "hood") dioHood(g, th, t);
-  else if (th.scene === "finale") dioFinale(g, th, t);
-  g.setTransform(1, 0, 0, 1, 0, 0);
-}
-
 /* Pantry Stamp sockets: a level's three signature ingredients. Earned
    (all three gathered in one finished run) = filled accent socket with
    the ingredient in full color; otherwise a dashed outline socket with
@@ -3896,33 +3455,10 @@ function drawStamps(cv, lv, idx){
   g.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-/* Card animation: one shared rAF loop, alive only while the level
-   screen is open. Hover/focus raises a card's particle speed. */
-var cardAnims = [], cardRAF = 0, cardLast = 0;
-function cardFrame(ts){
-  cardRAF = requestAnimationFrame(cardFrame);
-  if (state !== "levels"){ cardRAF = 0; cardLast = 0; return; }
-  if (!cardLast) cardLast = ts;
-  var dt = Math.min(0.05, (ts - cardLast) / 1000);
-  cardLast = ts;
-  for (var i = 0; i < cardAnims.length; i++){
-    var a = cardAnims[i];
-    a.sp += (a.target - a.sp) * Math.min(1, dt * 7);
-    a.t += dt * a.sp;
-    drawDiorama(a.cv, a.idx, a.t, false);
-  }
-}
-function startCardLoop(){
-  if (cardRAF || wReduced) return;
-  cardLast = 0;
-  cardRAF = requestAnimationFrame(cardFrame);
-}
-
 function buildLevelGrid(){
   var s = STR[save.lang] || STR.ar;
   var grid = el("levelGrid");
   grid.innerHTML = "";
-  cardAnims = [];
   /* Levels are grouped into worlds. World 2 now runs all the way to
      its finale (level 8, the Modern Kitchen) — no placeholder slot
      remains. The unlock chain is unchanged: each level opens when the
@@ -3948,34 +3484,27 @@ function buildLevelGrid(){
     var names =
       '<span class="lNames"><span class="nm">' + primary + '</span>' +
       (sub ? '<span class="nmSub">' + sub + "</span>" : "") + "</span>";
+    var art =
+      '<span class="diorama"><img class="scene" src="' + (CARD_ART[i] || CARD_ART[0]) + '" alt="" draggable="false">' +
+      '<span class="lvlBadge">' + pad2(i + 1) + "</span>" +
+      (locked ? LOCK_SVG : "") + "</span>";
     if (locked){
       b.innerHTML =
-        '<span class="diorama"><canvas class="scene" width="480" height="288" aria-hidden="true"></canvas>' +
-        '<span class="lvlBadge">' + pad2(i + 1) + "</span></span>" +
+        art +
         '<span class="ledger">' + names +
         '<span class="lockTag">' + s.locked + "</span></span>";
-      drawDiorama(b.querySelector(".scene"), i, 0, true);
     } else {
       var st = save.stars[i] || 0;
       var starsHtml = "";
       for (var k = 0; k < 3; k++) starsHtml += k < st ? STAR_ON : STAR_OFF;
       b.innerHTML =
-        '<span class="diorama"><canvas class="scene" width="480" height="288" aria-hidden="true"></canvas>' +
-        '<span class="lvlBadge">' + pad2(i + 1) + "</span></span>" +
+        art +
         '<span class="ledger">' + names +
         '<span class="lMeta"><span class="lParStars"><span>' + s.par + " " + fmtTime(lv.par) + '</span>' +
         '<span class="stars">' + starsHtml + '</span></span>' +
         '<canvas class="stampRow" width="156" height="52" aria-hidden="true"></canvas></span></span>';
-      var cv = b.querySelector(".scene");
-      var anim = { cv: cv, idx: i, t: i * 1.37 + 0.4, sp: 1, target: 1 };
-      cardAnims.push(anim);
-      drawDiorama(cv, i, anim.t, false);
       drawStamps(b.querySelector(".stampRow"), lv, i);
-      /* hover / focus: the card lifts (CSS) and its particles speed up */
-      b.addEventListener("mouseenter", function (){ anim.target = 2.6; });
-      b.addEventListener("mouseleave", function (){ anim.target = 1; });
-      b.addEventListener("focus", function (){ anim.target = 2.6; });
-      b.addEventListener("blur", function (){ anim.target = 1; });
+      /* hover / focus: the card lifts (CSS) */
       b.addEventListener("click", function (){ sfx("click"); startLevel(i); });
     }
     return b;
@@ -4001,7 +3530,6 @@ function buildLevelGrid(){
   var ts = totalStars();
   var tpl = ts >= 10 ? s.totalUnlocked : s.totalLocked;
   el("totalStars").textContent = tpl.replace("{t}", ts).replace("{m}", LEVELS.length * 3);
-  startCardLoop();
 }
 
 /* ---------------- Level-start splash ----------------
