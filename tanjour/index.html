@@ -599,7 +599,7 @@ function fmtTime(s){ s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) +
 
 /* ---------------- Save (progress + stars) ---------------- */
 var SAVE_KEY = "tanjour2d-save-v1";
-var save = { stars: {}, best: {}, sigs: {}, unlocked: 1, skin: "copper", muted: false, lang: "ar" };
+var save = { stars: {}, best: {}, sigs: {}, done: {}, unlocked: 1, skin: "copper", muted: false, lang: "ar" };
 try {
   var raw = localStorage.getItem(SAVE_KEY);
   if (raw) { var p = JSON.parse(raw); if (p && typeof p === "object") save = Object.assign(save, p); }
@@ -921,7 +921,7 @@ function CR(list){ return list.map(function (p){ return { x: p[0], y: p[1], take
 
 var LEVELS = [
   {
-    name: "الموقد الأول", nameEn: "The First Burner", nameDe: "Der erste Brenner", nameFr: "Le premier brûleur", nameEs: "El primer quemador", gimmick: "نيران مواقد موقوتة — تعلّم الأساسيات", gimmickEn: "Timed burner flames — learn the basics", gimmickDe: "Zeitgesteuerte Herdflammen — lerne die Grundlagen", gimmickFr: "Flammes de brûleur minutées — apprends les bases", gimmickEs: "Llamas de quemador con temporizador: aprende lo básico", par: 55, width: 3600,
+    name: "الموقد الأول", nameEn: "The First Burner", nameDe: "Der erste Brenner", nameFr: "Le premier brûleur", nameEs: "El primer quemador", gimmick: "نيران مواقد موقوتة — تعلّم الأساسيات", gimmickEn: "Timed burner flames — learn the basics", gimmickDe: "Zeitgesteuerte Herdflammen — lerne die Grundlagen", gimmickFr: "Flammes de brûleur minutées — apprends les bases", gimmickEs: "Llamas de quemador con temporizador: aprende lo básico", par: 28, width: 3600,
     spawn: { x: 70, y: 420 },
     platforms: [
       P(0, 492, 1500, 48), P(1620, 492, 1980, 48),
@@ -939,7 +939,7 @@ var LEVELS = [
     sigs: [{ x: 890, y: 300, t: "tomato" }, { x: 2240, y: 268, t: "egg" }, { x: 2378, y: 352, t: "cheese" }],
     chili: { x: 2200, y: 452 },
     enemies: [
-      { type: "onion", x: 1200, top: 492, min: 1150, max: 1380, speed: 55 },
+      { type: "onion", x: 1200, top: 492, min: 1150, max: 1350, speed: 55 },
       { type: "onion", x: 2150, top: 492, min: 2050, max: 2280, speed: 70 },
       { type: "onion", x: 2820, top: 492, min: 2750, max: 2950, speed: 70 },
       { type: "toaster", x: 3258, top: 330 }
@@ -948,7 +948,7 @@ var LEVELS = [
     goal: { x: 3480, y: 492 }
   },
   {
-    name: "زيت الزيتون الزلق", nameEn: "Slippery Olive Oil", nameDe: "Rutschiges Olivenöl", nameFr: "Huile d'olive glissante", nameEs: "Aceite de oliva resbaladizo", gimmick: "أرضيات زلقة — الزخم صديقك وعدوّك", gimmickEn: "Slippery floors — momentum is friend and foe", gimmickDe: "Rutschige Böden — Schwung ist Freund und Feind", gimmickFr: "Sols glissants — l'élan est ton ami et ton ennemi", gimmickEs: "Suelos resbaladizos: el impulso es tu amigo y tu enemigo", par: 70, width: 4300,
+    name: "زيت الزيتون الزلق", nameEn: "Slippery Olive Oil", nameDe: "Rutschiges Olivenöl", nameFr: "Huile d'olive glissante", nameEs: "Aceite de oliva resbaladizo", gimmick: "أرضيات زلقة — الزخم صديقك وعدوّك", gimmickEn: "Slippery floors — momentum is friend and foe", gimmickDe: "Rutschige Böden — Schwung ist Freund und Feind", gimmickFr: "Sols glissants — l'élan est ton ami et ton ennemi", gimmickEs: "Suelos resbaladizos: el impulso es tu amigo y tu enemigo", par: 30, width: 4300,
     spawn: { x: 70, y: 420 },
     platforms: [
       P(0, 492, 1120, 48), P(1280, 492, 1140, 48), P(2580, 492, 1720, 48),
@@ -973,21 +973,21 @@ var LEVELS = [
       { type: "whisk", x: 1750, top: 492, min: 1500, max: 2250 },
       { type: "popper", x: 1960, top: 318 },
       { type: "onion", x: 2950, top: 492, min: 2820, max: 3080, speed: 80 },
-      { type: "whisk", x: 3480, top: 492, min: 3250, max: 3900 },
+      { type: "whisk", x: 3560, top: 492, min: 3520, max: 3900 },
       { type: "toaster", x: 3822, top: 318 }
     ],
     checkpoints: [{ x: 1305, y: 492 }, { x: 2610, y: 492 }, { x: 3400, y: 492 }],
     goal: { x: 4180, y: 492 }
   },
   {
-    name: "العجينة النابضة", nameEn: "Bouncy Dough", nameDe: "Federnder Teig", nameFr: "Pâte rebondissante", nameEs: "Masa saltarina", gimmick: "وسائد عجين نابضة وسوفليه قافز", gimmickEn: "Bouncy dough pads and a jumping soufflé", gimmickDe: "Federnde Teigkissen und ein hüpfendes Soufflé", gimmickFr: "Coussins de pâte rebondissants et un soufflé sauteur", gimmickEs: "Almohadillas de masa saltarinas y un suflé que salta", par: 75, width: 3900,
+    name: "العجينة النابضة", nameEn: "Bouncy Dough", nameDe: "Federnder Teig", nameFr: "Pâte rebondissante", nameEs: "Masa saltarina", gimmick: "وسائد عجين نابضة وسوفليه قافز", gimmickEn: "Bouncy dough pads and a jumping soufflé", gimmickDe: "Federnde Teigkissen und ein hüpfendes Soufflé", gimmickFr: "Coussins de pâte rebondissants et un soufflé sauteur", gimmickEs: "Almohadillas de masa saltarinas y un suflé que salta", par: 30, width: 3900,
     spawn: { x: 70, y: 420 },
     platforms: [
       P(0, 492, 980, 48), P(1140, 492, 820, 48), P(2120, 492, 640, 48), P(2840, 492, 1060, 48),
       P(1000, 332, 130, 18, "steel"),
       P(1440, 296, 130, 18, "oneway"),
       P(1985, 360, 110, 16, "steel"),
-      P(2600, 286, 140, 18, "steel"),
+      P(2600, 286, 140, 18, "oneway"),
       P(3050, 340, 120, 18, "oneway"),
       P(3380, 300, 120, 18, "oneway")
     ],
@@ -1002,10 +1002,10 @@ var LEVELS = [
     sigs: [{ x: 1505, y: 256, t: "tomato" }, { x: 2670, y: 246, t: "cheese" }, { x: 3440, y: 260, t: "egg" }],
     chili: { x: 3110, y: 302 },
     enemies: [
-      { type: "onion", x: 1300, top: 492, min: 1200, max: 1420, speed: 60 },
+      { type: "onion", x: 1300, top: 492, min: 1290, max: 1420, speed: 60 },
       { type: "souffle", x: 1505, top: 492 },
       { type: "popper", x: 2400, top: 492 },
-      { type: "onion", x: 3050, top: 492, min: 2950, max: 3180, speed: 75 },
+      { type: "onion", x: 3050, top: 492, min: 2990, max: 3180, speed: 75 },
       { type: "whisk", x: 3300, top: 492, min: 3150, max: 3600 },
       { type: "souffle", x: 3440, top: 492 },
       { type: "toaster", x: 3740, top: 492 }
@@ -1014,7 +1014,7 @@ var LEVELS = [
     goal: { x: 3815, y: 492 }
   },
   {
-    name: "بخار الضغط", nameEn: "Pressure Steam", nameDe: "Druckdampf", nameFr: "Vapeur sous pression", nameEs: "Vapor a presión", gimmick: "أعمدة بخار رافعة — كلّ شيء معًا", gimmickEn: "Lifting steam columns — everything at once", gimmickDe: "Aufsteigende Dampfsäulen — alles auf einmal", gimmickFr: "Colonnes de vapeur montantes — tout à la fois", gimmickEs: "Columnas de vapor que elevan: todo a la vez", par: 85, width: 4500,
+    name: "بخار الضغط", nameEn: "Pressure Steam", nameDe: "Druckdampf", nameFr: "Vapeur sous pression", nameEs: "Vapor a presión", gimmick: "أعمدة بخار رافعة — كلّ شيء معًا", gimmickEn: "Lifting steam columns — everything at once", gimmickDe: "Aufsteigende Dampfsäulen — alles auf einmal", gimmickFr: "Colonnes de vapeur montantes — tout à la fois", gimmickEs: "Columnas de vapor que elevan: todo a la vez", par: 30, width: 4500,
     spawn: { x: 70, y: 420 },
     platforms: [
       P(0, 492, 1500, 48), P(1840, 492, 900, 48), P(2900, 492, 800, 48), P(3760, 492, 740, 48),
@@ -1041,8 +1041,8 @@ var LEVELS = [
     chili: { x: 1690, y: 258 },
     enemies: [
       { type: "onion", x: 500, top: 492, min: 300, max: 700, speed: 65 },
-      { type: "toaster", x: 1350, top: 492 },
-      { type: "whisk", x: 2150, top: 492, min: 1980, max: 2500 },
+      { type: "toaster", x: 1250, top: 492 },
+      { type: "whisk", x: 2150, top: 492, min: 2025, max: 2500 },
       { type: "onion", x: 2560, top: 492, min: 2450, max: 2660, speed: 80 },
       { type: "popper", x: 3160, top: 330 },
       { type: "whisk", x: 3380, top: 492, min: 3200, max: 3460 },
@@ -1052,7 +1052,7 @@ var LEVELS = [
     goal: { x: 4300, y: 236 }
   },
   {
-    name: "رفوف المخزن", nameEn: "The Pantry Shelves", nameDe: "Die Vorratsregale", nameFr: "Les étagères de la réserve", nameEs: "Los estantes de la despensa", gimmick: "صواني تقديم متحرّكة — اركبها واعبر بها الفجوات", gimmickEn: "Moving serving trays — ride them across the gaps", gimmickDe: "Fahrende Serviertabletts — reite über die Lücken", gimmickFr: "Plateaux de service mobiles — traverse les vides dessus", gimmickEs: "Bandejas de servicio móviles: crúzalas sobre los huecos", par: 75, width: 5200,
+    name: "رفوف المخزن", nameEn: "The Pantry Shelves", nameDe: "Die Vorratsregale", nameFr: "Les étagères de la réserve", nameEs: "Los estantes de la despensa", gimmick: "صواني تقديم متحرّكة — اركبها واعبر بها الفجوات", gimmickEn: "Moving serving trays — ride them across the gaps", gimmickDe: "Fahrende Serviertabletts — reite über die Lücken", gimmickFr: "Plateaux de service mobiles — traverse les vides dessus", gimmickEs: "Bandejas de servicio móviles: crúzalas sobre los huecos", par: 37, width: 5200,
     spawn: { x: 70, y: 420 },
     platforms: [
       P(0, 492, 1080, 48), P(1660, 492, 760, 48), P(3520, 492, 620, 48),
@@ -1082,17 +1082,17 @@ var LEVELS = [
     sigs: [{ x: 1370, y: 350, t: "honey" }, { x: 2285, y: 280, t: "wheel" }, { x: 4700, y: 232, t: "chili" }],
     chili: { x: 3050, y: 228 },
     enemies: [
-      { type: "onion", x: 700, top: 492, min: 560, max: 980, speed: 60 },
-      { type: "onion", x: 2050, top: 492, min: 1820, max: 2320, speed: 75 },
+      { type: "onion", x: 700, top: 492, min: 560, max: 780, speed: 60 },
+      { type: "onion", x: 2050, top: 492, min: 1875, max: 2320, speed: 75 },
       { type: "popper", x: 2980, top: 268 },
       { type: "toaster", x: 3300, top: 268 },
-      { type: "whisk", x: 3780, top: 492, min: 3560, max: 4060 }
+      { type: "whisk", x: 3780, top: 492, min: 3725, max: 4060 }
     ],
     checkpoints: [{ x: 900, y: 492 }, { x: 1750, y: 492 }, { x: 3600, y: 492 }],
     goal: { x: 5080, y: 264 }
   },
   {
-    name: "خط التقديم", nameEn: "The Serving Line", nameDe: "Die Servierlinie", nameFr: "La ligne de service", nameEs: "La línea de servicio", gimmick: "أحزمة ناقلة — اركب الدفع أو قاومه واعبر", gimmickEn: "Conveyor belts — ride the push or fight it", gimmickDe: "Förderbänder — lass dich treiben oder kämpfe dagegen an", gimmickFr: "Tapis roulants — laisse-toi porter ou lutte contre", gimmickEs: "Cintas transportadoras: déjate empujar o lucha contra ellas", par: 80, width: 5540,
+    name: "خط التقديم", nameEn: "The Serving Line", nameDe: "Die Servierlinie", nameFr: "La ligne de service", nameEs: "La línea de servicio", gimmick: "أحزمة ناقلة — اركب الدفع أو قاومه واعبر", gimmickEn: "Conveyor belts — ride the push or fight it", gimmickDe: "Förderbänder — lass dich treiben oder kämpfe dagegen an", gimmickFr: "Tapis roulants — laisse-toi porter ou lutte contre", gimmickEs: "Cintas transportadoras: déjate empujar o lucha contra ellas", par: 36, width: 5540,
     spawn: { x: 70, y: 420 },
     platforms: [
       P(0, 492, 300, 48),
@@ -1129,10 +1129,10 @@ var LEVELS = [
     sigs: [{ x: 2390, y: 362, t: "avocado" }, { x: 2825, y: 336, t: "boiledegg" }, { x: 4905, y: 428, t: "tomato" }],
     chili: { x: 3350, y: 452 },
     enemies: [
-      { type: "onion", x: 700, top: 492, min: 600, max: 1060, speed: 60 },
+      { type: "onion", x: 700, top: 492, min: 600, max: 900, speed: 60 },
       { type: "onion", x: 1700, top: 492, min: 1560, max: 1860, speed: 70 },
       { type: "popper", x: 3320, top: 330 },
-      { type: "whisk", x: 3680, top: 492, min: 3380, max: 4080 },
+      { type: "whisk", x: 3680, top: 492, min: 3380, max: 3955 },
       { type: "toaster", x: 5320, top: 492 }
     ],
     checkpoints: [{ x: 1020, y: 492 }, { x: 3120, y: 492 }, { x: 4080, y: 492 }],
@@ -1156,7 +1156,7 @@ var LEVELS = [
        no-jump float drift is 75px (column edge to shelf) against ~120px
        of air-drift capability, plus the Lid-Pop double jump in reserve.
        Checkpoints: intro (940), pre-twist (2980), pre-climax (4300). */
-    name: "شفاطات المطبخ", nameEn: "The Vent Hoods", nameDe: "Die Dunstabzugshauben", nameFr: "Les hottes aspirantes", nameEs: "Las campanas extractoras", gimmick: "تيّارات هواء صاعدة فوق الشفّاطات — احلق بها واعبر الفراغات", gimmickEn: "Updrafts over the vent hoods — float up and cross the gaps", gimmickDe: "Aufwinde über den Hauben — schwebe hoch und überquere die Lücken", gimmickFr: "Courants ascendants au-dessus des hottes — envole-toi et traverse les vides", gimmickEs: "Corrientes ascendentes sobre las campanas: flota y cruza los huecos", par: 85, width: 6300,
+    name: "شفاطات المطبخ", nameEn: "The Vent Hoods", nameDe: "Die Dunstabzugshauben", nameFr: "Les hottes aspirantes", nameEs: "Las campanas extractoras", gimmick: "تيّارات هواء صاعدة فوق الشفّاطات — احلق بها واعبر الفراغات", gimmickEn: "Updrafts over the vent hoods — float up and cross the gaps", gimmickDe: "Aufwinde über den Hauben — schwebe hoch und überquere die Lücken", gimmickFr: "Courants ascendants au-dessus des hottes — envole-toi et traverse les vides", gimmickEs: "Corrientes ascendentes sobre las campanas: flota y cruza los huecos", par: 46, width: 6300,
     spawn: { x: 70, y: 420 },
     platforms: [
       P(0, 492, 1080, 48),
@@ -1200,10 +1200,10 @@ var LEVELS = [
     sigs: [{ x: 2650, y: 242, t: "truffle" }, { x: 3630, y: 415, t: "saffron" }, { x: 5780, y: 148, t: "salmon" }],
     chili: { x: 2270, y: 300 },
     enemies: [
-      { type: "onion", x: 950, top: 492, min: 850, max: 1045, speed: 50 },
+      { type: "onion", x: 730, top: 492, min: 640, max: 820, speed: 50 },
       { type: "whisk", x: 2650, top: 492, min: 2540, max: 2790 },
       { type: "popper", x: 4050, top: 246 },
-      { type: "onion", x: 4500, top: 492, min: 4360, max: 4640, speed: 65 },
+      { type: "onion", x: 4500, top: 492, min: 4425, max: 4640, speed: 65 },
       { type: "toaster", x: 4785, top: 492 }
     ],
     checkpoints: [{ x: 940, y: 492 }, { x: 2980, y: 492 }, { x: 4300, y: 492 }],
@@ -1225,7 +1225,7 @@ var LEVELS = [
        and its tray crosses the column top, so the ascent works at ANY
        tray phase: ride the belt in, float up, board the tray whenever
        it passes, ride it over the bell dais and drop to the bell. */
-    name: "المطبخ العصري", nameEn: "The Modern Kitchen", nameDe: "Die moderne Küche", nameFr: "La cuisine moderne", nameEs: "La cocina moderna", gimmick: "النهائي الكبير: صوانٍ متحرّكة ثم أحزمة ناقلة ثم تيّارات صاعدة — وسلسلة أخيرة نحو جرس التقديم الكبير", gimmickEn: "The grand finale: moving trays, then conveyor belts, then updrafts — and one last chain up to the great serving bell", gimmickDe: "Das große Finale: fahrende Tabletts, dann Förderbänder, dann Aufwinde — und eine letzte Kette hinauf zur großen Servierglocke", gimmickFr: "Le grand final : plateaux mobiles, puis tapis roulants, puis courants ascendants — et une dernière chaîne jusqu'à la grande cloche de service", gimmickEs: "El gran final: bandejas móviles, luego cintas transportadoras, luego corrientes ascendentes, y una última cadena hasta la gran campana de servicio", par: 95, width: 7620,
+    name: "المطبخ العصري", nameEn: "The Modern Kitchen", nameDe: "Die moderne Küche", nameFr: "La cuisine moderne", nameEs: "La cocina moderna", gimmick: "النهائي الكبير: صوانٍ متحرّكة ثم أحزمة ناقلة ثم تيّارات صاعدة — وسلسلة أخيرة نحو جرس التقديم الكبير", gimmickEn: "The grand finale: moving trays, then conveyor belts, then updrafts — and one last chain up to the great serving bell", gimmickDe: "Das große Finale: fahrende Tabletts, dann Förderbänder, dann Aufwinde — und eine letzte Kette hinauf zur großen Servierglocke", gimmickFr: "Le grand final : plateaux mobiles, puis tapis roulants, puis courants ascendants — et une dernière chaîne jusqu'à la grande cloche de service", gimmickEs: "El gran final: bandejas móviles, luego cintas transportadoras, luego corrientes ascendentes, y una última cadena hasta la gran campana de servicio", par: 64, width: 7620,
     spawn: { x: 70, y: 420 },
     platforms: [
       P(0, 492, 900, 48),
@@ -1282,11 +1282,11 @@ var LEVELS = [
     chili: { x: 2350, y: 230 },
     enemies: [
       { type: "onion", x: 700, top: 492, min: 540, max: 860, speed: 55 },
-      { type: "onion", x: 1620, top: 492, min: 1500, max: 1760, speed: 70 },
-      { type: "whisk", x: 4430, top: 492, min: 4300, max: 4580 },
+      { type: "onion", x: 1720, top: 492, min: 1685, max: 1760, speed: 70 },
+      { type: "whisk", x: 4560, top: 492, min: 4485, max: 4580 },
       { type: "popper", x: 5230, top: 232 },
       { type: "toaster", x: 3880, top: 492 },
-      { type: "onion", x: 6450, top: 492, min: 6340, max: 6560, speed: 60 }
+      { type: "onion", x: 6450, top: 492, min: 6445, max: 6560, speed: 60 }
     ],
     checkpoints: [{ x: 1560, y: 492 }, { x: 2580, y: 492 }, { x: 4360, y: 492 }, { x: 6320, y: 492 }],
     goal: { x: 7460, y: 268 }
@@ -1479,9 +1479,11 @@ document.addEventListener("keydown", function (e){
   audioEnsure();
   /* Any key skips the level-start splash, and is consumed by it */
   if (typeof splashActive !== "undefined" && splashActive){ dismissSplash(); e.preventDefault(); return; }
-  if (KEYMAP[e.code]) { In[KEYMAP[e.code]] = true; e.preventDefault(); }
+  /* preventDefault only during play: in menus the keys keep their
+     default behavior (Space/Arrows must still activate buttons). */
+  if (KEYMAP[e.code]) { In[KEYMAP[e.code]] = true; if (state === "play") e.preventDefault(); }
   else if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
-    if (!In.jump) In.jumpQ = true; In.jump = true; e.preventDefault();
+    if (!In.jump) In.jumpQ = true; In.jump = true; if (state === "play") e.preventDefault();
   }
   else if (e.code === "KeyX" || e.code === "KeyK" || e.code === "KeyJ") { In.throwQ = true; }
   else if (e.code === "KeyM") { toggleMute(); }
@@ -1493,6 +1495,22 @@ document.addEventListener("keydown", function (e){
 document.addEventListener("keyup", function (e){
   if (KEYMAP[e.code]) In[KEYMAP[e.code]] = false;
   else if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") In.jump = false;
+});
+/* Stuck keys: if the window loses focus or the tab is hidden mid-press,
+   the matching keyup never arrives and Tanjour would run on his own.
+   Clear every input flag and pause the run. */
+function clearInput(){
+  In.left = false; In.right = false; In.down = false;
+  In.jump = false; In.jumpQ = false; In.throwQ = false;
+}
+window.addEventListener("blur", function (){
+  clearInput();
+  if (state === "play") togglePause();
+});
+document.addEventListener("visibilitychange", function (){
+  if (!document.hidden) return;
+  clearInput();
+  if (state === "play") togglePause();
 });
 function bindTouch(id, down, up){
   var el = document.getElementById(id);
@@ -2682,10 +2700,16 @@ function hurtPlayer(srcX, isFall){
   fl.style.transition = "none"; fl.style.opacity = "1";
   requestAnimationFrame(function (){ fl.style.transition = "opacity .45s"; fl.style.opacity = "0"; });
   if (player.hp <= 0 || isFall){
-    player.hp = isFall ? Math.max(1, player.hp) : 3;
-    if (isFall && player.hp <= 0) player.hp = 3;
+    /* One death path: hp <= 0 always refills to 3, whatever the cause.
+       A fall with hp left keeps its -1 cost and respawns with that hp. */
+    if (player.hp <= 0) player.hp = 3;
     player.x = respawnPt.x; player.y = respawnPt.y - 4;
     player.vx = 0; player.vy = 0; player.iframes = 1.4;
+    /* Respawn clean: no stale enemy shots in the air, the lid is back
+       in hand (throw ready, double jump restored) and the boil is spent —
+       never respawn without a lid. */
+    shots = []; lid = null;
+    player.throwCD = 0; player.canDouble = true; player.boil = 0;
     camSnap();
   } else {
     player.vy = -380;
@@ -2735,6 +2759,25 @@ function stepMovers(dt){
     }
   });
 }
+/* Is there landable ground (platform top or tray top) within `dist` px
+   below the player's feet, under his horizontal span? Used to protect
+   the jump buffer just before touchdown. */
+function groundWithin(p, dist){
+  var feet = p.y + p.h, plats = solids(), i, q, gap;
+  for (i = 0; i < plats.length; i++){
+    q = plats[i];
+    if (p.x + p.w <= q.x + 2 || p.x >= q.x + q.w - 2) continue;
+    gap = q.y - feet;
+    if (gap >= -2 && gap <= dist) return true;
+  }
+  for (i = 0; i < movers.length; i++){
+    q = movers[i];
+    if (p.x + p.w <= q.x + 2 || p.x >= q.x + q.w - 2) continue;
+    gap = q.y - feet;
+    if (gap >= -2 && gap <= dist) return true;
+  }
+  return false;
+}
 function stepPlayer(dt){
   var p = player;
   if (In.jumpQ) { p.jbuf = 0.12; In.jumpQ = false; } else p.jbuf = Math.max(0, p.jbuf - dt);
@@ -2780,8 +2823,12 @@ function stepPlayer(dt){
     p.lidVel -= 260;
     sfx("jump");
     puff(p.x + p.w / 2, p.y + p.h, false);
-  } else if (p.jbuf > 0 && p.canDouble && !lid){
-    // Lid-Pop double jump (needs the lid on his head)
+  } else if (p.jbuf > 0 && p.canDouble && !lid && p.vy >= -775 && !(p.vy > 0 && groundWithin(p, 40))){
+    // Lid-Pop double jump (needs the lid on his head). Two guards:
+    // vy < -775 means a dough-pad bounce (-1170) is still carrying him —
+    // never overwrite it with the weaker pop. And when he is falling
+    // with ground ~40px below, keep jbuf alive so the press becomes a
+    // ground jump on touchdown instead of a wasted double jump.
     p.vy = -775; p.jbuf = 0; p.canDouble = false; p.jumpCut = false;
     p.lidVel += 340;
     for (var i = 0; i < 5; i++) puff(p.x + p.w / 2 + (Math.random() - 0.5) * 26, p.y + p.h - 4, false);
@@ -2920,7 +2967,10 @@ function stepPlayer(dt){
   if (In.throwQ){
     In.throwQ = false;
     if (!lid && p.throwCD <= 0){
-      lid = { x: p.x + p.w / 2, y: p.y + p.h / 2, vx: p.face * 580, dir: p.face, dist: 0, mode: "out", rot: 0 };
+      /* Throw speed = base 580 + the player's own horizontal velocity,
+         so the lid's lead over him stays the same standing, running,
+         or at Full Boil speed. */
+      lid = { x: p.x + p.w / 2, y: p.y + p.h / 2, vx: p.face * 580 + p.vx, dir: p.face, dist: 0, mode: "out", rot: 0 };
       sfx("throw");
     }
   }
@@ -2997,8 +3047,29 @@ function stepEnemies(dt){
           shots.push({ kind: "toast", x: e.x + e.w / 2, y: e.y - 6, vx: dirT * (120 + Math.random() * 60), vy: -430, rot: 0 });
           sfx("pop");
         } else {
-          var dirP = pcx < e.x + e.w / 2 ? -1 : 1;
-          shots.push({ kind: "kernel", x: e.x + e.w / 2 + dirP * 26, y: e.y + 16, vx: dirP * 265, vy: 0, rot: 0 });
+          /* Aimed kernels: solve the ballistic arc to the player's
+             position at fire time — speed magnitude stays 265, gravity
+             600 — and take the flatter root. Out of reach (no real root:
+             a ground player below a shelf sits beyond max range), lob
+             high toward him at 50 degrees instead: the kernel sails
+             over the shelf edge and drops into his ground zone, rather
+             than flying straight at him and dying on the popper's own
+             shelf. */
+          var kCx = e.x + e.w / 2;
+          var dirP = pcx < kCx ? -1 : 1;
+          var kMx = kCx + dirP * 26, kMy = e.y + 16;
+          var kDx = pcx - kMx, kDy = (p.y + p.h / 2) - kMy;
+          var kS = 265, kG = 600, kvx, kvy;
+          var kA = kG * kG / 4, kB = -(kG * kDy + kS * kS), kC = kDx * kDx + kDy * kDy;
+          var kDisc = kB * kB - 4 * kA * kC;
+          if (kDisc >= 0 && kC > 0){
+            var kT = Math.sqrt((-kB - Math.sqrt(kDisc)) / (2 * kA));
+            kvx = kDx / kT; kvy = kDy / kT - kG * kT / 2;
+          } else {
+            var kLob = 50 * Math.PI / 180;
+            kvx = dirP * kS * Math.cos(kLob); kvy = -kS * Math.sin(kLob);
+          }
+          shots.push({ kind: "kernel", x: kMx, y: kMy, vx: kvx, vy: kvy, rot: 0 });
           sfx("pop");
         }
       }
@@ -3052,6 +3123,7 @@ function stepEnemies(dt){
   for (var i = shots.length - 1; i >= 0; i--){
     var s = shots[i];
     if (s.kind === "toast"){ s.vy += 1500 * dt; s.rot += dt * 7; }
+    else if (s.kind === "kernel"){ s.vy += 600 * dt; s.rot += dt * 9; }
     s.x += s.vx * dt; s.y += s.vy * dt;
     if (s.y > VH + 60 || s.x < camX - 80 || s.x > camX + viewW + 80) { shots.splice(i, 1); continue; }
     if (rectHitsSolid(s.x - 5, s.y - 5, 10, 10)) { shots.splice(i, 1); burst(s.x, s.y, 3, "#FFF3D6", 70); continue; }
@@ -3093,7 +3165,9 @@ function stepWorld(dt){
   }
   // checkpoints
   L.checkpoints.forEach(function (c){
-    if (!c.on && Math.abs(c.x - pcx) < 30 && Math.abs(c.y - pbot) < 56){
+    /* Crossing the checkpoint's x banks it at ANY height — sailing over
+       the flag on a pad bounce or a draft counts, no low pass required. */
+    if (!c.on && Math.abs(c.x - pcx) < 30){
       c.on = true; respawnPt = { x: c.x - 10, y: c.y - 70 };
       sfx("check"); showToast(T("checkToast"));
       burst(c.x, c.y - 62, 8, "#38F2E6", 130);
@@ -3252,7 +3326,9 @@ function winLevel(){
   var t = levelTime;
   var s1 = 1;
   var s2 = sigsGot >= 3 ? 1 : 0;
-  var s3 = (t <= L.par || dmgTaken === 0) ? 1 : 0;
+  /* Compare par against Math.floor(t) — the same value the HUD and the
+     win screen display — so a run shown as equal to par actually passes. */
+  var s3 = (Math.floor(t) <= L.par || dmgTaken === 0) ? 1 : 0;
   var stars = s1 + s2 + s3;
   var prev = save.stars[levelIdx] || 0;
   if (stars > prev) save.stars[levelIdx] = stars;
@@ -3260,7 +3336,12 @@ function winLevel(){
      Stamps on its card — remembered per level from now on. */
   if (sigsGot >= 3){ if (!save.sigs) save.sigs = {}; save.sigs[levelIdx] = 1; }
   if (!save.best[levelIdx] || t < save.best[levelIdx]) save.best[levelIdx] = Math.round(t);
-  if (levelIdx + 2 > save.unlocked) save.unlocked = Math.min(LEVELS.length, levelIdx + 2);
+  /* No cap at LEVELS.length: finishing the last current level records
+     levelIdx + 2, so future World 3 levels open without a replay.
+     Read sites (level grid, Play button) keep their own clamps. */
+  if (levelIdx + 2 > save.unlocked) save.unlocked = levelIdx + 2;
+  if (!save.done) save.done = {};
+  save.done[levelIdx] = 1;
   persist();
   sfx("win");
   for (var i = 0; i < 26; i++){
@@ -4000,7 +4081,7 @@ function tapReset(){
   /* Second tap confirms: clear stars, best times and unlocks.
      Language, sound and skin choice are settings, not progress — the
      skin falls back to copper because its unlock is star-based. */
-  save.stars = {}; save.best = {}; save.sigs = {}; save.unlocked = 1; save.skin = "copper";
+  save.stars = {}; save.best = {}; save.sigs = {}; save.done = {}; save.unlocked = 1; save.skin = "copper";
   persist();
   disarmReset();
   refreshSkinBtn();
