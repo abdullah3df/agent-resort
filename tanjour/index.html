@@ -15,7 +15,7 @@
         --copper:#D96B27; --copper-hi:#FFB46B; --copper-lo:#8C3414;
         --iron:#1E242B; --silver:#E8EEF2; --brass:#F2C14E; --turq:#38F2E6;
         --ink:#FFF6EA; --panel:rgba(24,14,8,.92); --panel-line:rgba(255,180,107,.35);
-        /* Touch-control overlay zone height (buttons float over the canvas) */
+        /* Touch-control bar height (a separate in-flow bar below the canvas) */
         --safe-b:max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
         --ctl-h:calc(118px + var(--safe-b));
       }
@@ -32,11 +32,13 @@
       #stage{
         position:relative; width:100vw; height:100dvh;
         background:#201109; overflow:hidden; touch-action:none;
+        display:flex; flex-direction:column;
       }
-      canvas#game{ position:absolute; top:0; left:0; width:100%; height:100%; display:block; }
-      /* The canvas is always full-height; on touch devices the controls
-         float over its bottom edge as translucent overlay buttons (see
-         #touch below) instead of shrinking the world viewport. */
+      canvas#game{ position:relative; flex:1 1 auto; min-height:0; width:100%; display:block; }
+      /* The canvas takes the height remaining above the touch-control
+         bar: on touch devices the controls live in their own in-flow
+         bar BELOW the canvas (see #touch below), never over the play
+         area. When the bar is hidden the canvas fills the whole stage. */
 
       /* ---------- HUD ---------- */
       #hud{
@@ -375,24 +377,25 @@
       .setRow.langRow{ flex-wrap:wrap; }
       .setRow.langRow .setOpt{ flex:1 1 30%; }
 
-      /* ---------- Touch controls: translucent overlay buttons floating
-         over the bottom of the full-height canvas (same buttons, same
-         positions as the old bar — the bar itself no longer steals any
-         viewport height). ---------- */
-      #touch{ position:absolute; left:0; right:0; bottom:0; height:var(--ctl-h); z-index:6; display:none;
+      /* ---------- Touch controls: a separate opaque bar BELOW the
+         canvas. It is a normal in-flow flex child of #stage, so when it
+         shows, the canvas shrinks to the height above it and the bar
+         takes its own height beneath — the buttons never sit on top of
+         the play area. ---------- */
+      #touch{ position:relative; flex:none; height:var(--ctl-h); z-index:6; display:none;
         justify-content:space-between; align-items:center; box-sizing:border-box;
         padding:0 16px var(--safe-b);
-        background:transparent;
-        pointer-events:none; direction:ltr; }
+        background:#170D08; border-top:1px solid var(--panel-line);
+        direction:ltr; }
       body.touch #touch.on{ display:flex; }
-      #touch .cluster{ display:flex; gap:12px; align-items:center; pointer-events:none; }
+      #touch .cluster{ display:flex; gap:12px; align-items:center; }
       .tbtn{
-        pointer-events:auto; width:68px; height:68px; border-radius:50%; border:1px solid rgba(255,180,107,.65);
-        background:rgba(24,13,6,.55); color:var(--ink); display:flex; align-items:center; justify-content:center;
+        width:68px; height:68px; border-radius:50%; border:1px solid rgba(255,180,107,.65);
+        background:#241408; color:var(--ink); display:flex; align-items:center; justify-content:center;
         touch-action:none;
       }
-      .tbtn.big{ width:78px; height:78px; background:rgba(217,107,39,.55); border-color:rgba(255,180,107,.9); }
-      .tbtn.held{ background:rgba(56,242,230,.35); }
+      .tbtn.big{ width:78px; height:78px; background:#D96B27; border-color:rgba(255,180,107,.9); }
+      .tbtn.held{ background:#235D56; }
       .tbtn svg{ pointer-events:none; }
       #dmgFlash{ position:absolute; inset:0; z-index:4; pointer-events:none; background:radial-gradient(100% 100% at 50% 50%, transparent 55%, rgba(255,50,20,.45)); opacity:0; transition:opacity .35s; }
 
@@ -581,8 +584,9 @@
    Fixed-timestep engine, procedural canvas art, WebAudio SFX.
    ============================================================ */
 var VW = 960, VH = 540;
-/* Adaptive view: the canvas fills the whole screen (the touch controls
-   overlay its bottom edge) and the camera view follows the canvas aspect —
+/* Adaptive view: the canvas fills the stage area above the separate
+   touch-control bar (the bar never overlays the canvas) and the camera
+   view follows the canvas aspect —
    uniform scale-to-cover against a 960-wide reference (640 tall in
    landscape, 560 in portrait so the action fills a tall phone screen
    instead of leaving an empty band on top). Horizontally camX follows the
@@ -3285,8 +3289,8 @@ function showScreen(id){
   });
   el("hud").hidden = !(state === "play" || state === "pause");
   el("touch").classList.toggle("on", state === "play");
-  // The canvas stays full-height in every state; while playing on a touch
-  // device the control buttons simply overlay its bottom edge.
+  // Showing/hiding the touch bar changes the canvas height (the bar is
+  // an in-flow bar below the canvas), so re-measure the view.
   resizeView();
 }
 function startLevel(idx){
