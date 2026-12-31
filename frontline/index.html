@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>FRONTLINE: SUPPLY — Real-Time Supply-Line Strategy</title>
+    <script type="module" crossorigin src="./assets/index-DmF0v57i.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-q0KEu5At.css">
+  </head>
+  <body>
+    <!-- ============================ LOBBY ============================ -->
+    <section id="screen-lobby" class="screen">
+      <canvas id="lobby-canvas"></canvas>
+      <div class="lobby-shade"></div>
+      <div class="lobby-panel">
+        <div class="lobby-kicker">REAL-TIME STRATEGY · SUPPLY &amp; ENCIRCLEMENT</div>
+        <h1 class="lobby-title">FRONTLINE<span>: SUPPLY</span></h1>
+        <p class="lobby-sub">
+          Twenty commands. One continent. Expand fast — but every sector you
+          cannot trace back to your capital starves. Cut the enemy's line, and
+          their army collapses without a fight.
+        </p>
+
+        <label class="field-label" for="input-name">COMMANDER NAME</label>
+        <input id="input-name" class="text-input" type="text" maxlength="18" autocomplete="off" />
+
+        <div class="field-label">FACTION COLOR</div>
+        <div id="color-swatches" class="swatch-row"></div>
+
+        <div class="field-label">EMBLEM</div>
+        <div id="emblem-picker" class="emblem-row"></div>
+
+        <label class="field-label" for="input-seed">MAP SEED</label>
+        <div class="seed-row">
+          <input id="input-seed" class="text-input seed-input" type="number" />
+          <button id="btn-random-seed" class="ghost-btn" type="button">⟳ RANDOM</button>
+        </div>
+
+        <button id="btn-quickplay" class="primary-btn" type="button">
+          ⚔ QUICK PLAY — SOLO vs 19 RIVALS
+        </button>
+        <p class="lobby-note">
+          Instant local match on the deterministic shared engine. Online
+          lobbies arrive with the multiplayer server.
+        </p>
+
+        <div class="howto">
+          <div><strong>DISPATCH</strong> Click your sector, then a highlighted neighbor — or drag an arrow. The dock slider (or keys 1–4) sets 25/50/75/100%.</div>
+          <div><strong>SUPPLY</strong> Sectors cut off from your capital stop regenerating, defend at −40% and bleed 5%/s. Press L to trace your supply web.</div>
+          <div><strong>CAMERA</strong> Drag to pan · wheel / pinch to zoom · WASD moves · click the minimap to jump.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================= GAME ============================= -->
+    <section id="screen-game" class="screen hidden">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- ZONE 1 · top command bar: identity + resources | timer | icon keys -->
+      <header id="hud-top" class="panel-bar">
+        <div class="top-left">
+          <div id="hud-player" class="hud-player"></div>
+          <div class="hud-group">
+            <span class="hud-label">GOLD</span>
+            <span id="hud-gold" class="hud-value mono gold">50</span>
+          </div>
+          <div class="hud-group">
+            <span class="hud-label">TROOPS</span>
+            <span id="hud-troops" class="hud-value mono">0</span>
+          </div>
+          <div class="hud-group">
+            <span class="hud-label">LAND</span>
+            <span id="hud-territory" class="hud-value mono">0.0%</span>
+          </div>
+          <span id="hud-supply" class="hud-pill supply-ok">SUPPLY SECURE</span>
+        </div>
+        <div id="hud-timer" class="mono">15:00</div>
+        <div class="top-right">
+          <button id="btn-combat" class="icon-key active" type="button" title="Toggle combat indicators">
+            <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 3l13 13M20 3L7 16M4 3l3.2-.6L6.6 5.6M20 3l-3.2-.6.6 3.2M14.5 18.5L18 22M9.5 18.5L6 22"/></g></svg>
+          </button>
+          <button id="btn-supply" class="icon-key" type="button" title="Toggle supply web (L)">
+            <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5.5" cy="18.5" r="2.4"/><circle cx="18.5" cy="5.5" r="2.4"/><path d="M7.6 16.6C11 13.4 12.8 10.8 16.2 7.4"/></g></svg>
+          </button>
+          <button id="btn-diplo" class="icon-key" type="button" title="Diplomacy — unlocks in Phase 3">
+            <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V3.5M6 4.5h11.5L15 8l2.5 3.5H6"/></g></svg>
+          </button>
+          <button id="btn-mute" class="icon-key" type="button" title="Mute SFX (M)">
+            <svg viewBox="0 0 24 24"><g fill="currentColor"><path d="M4 9.2v5.6h3.8L13 19V5L7.8 9.2H4z"/></g><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="spk-waves"><path d="M16 9.5a4 4 0 0 1 0 5M18.2 7a7.4 7.4 0 0 1 0 10"/></g></svg>
+          </button>
+          <button id="btn-menu" class="icon-key" type="button" title="Menu">
+            <svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></g></svg>
+          </button>
+          <div id="menu-panel" class="hidden">
+            <button id="btn-menu-pause" type="button">❚❚ PAUSE MATCH</button>
+            <button id="btn-menu-restart" type="button">⟳ NEW MATCH (NEW MAP)</button>
+            <button id="btn-menu-quit" type="button">✕ QUIT TO LOBBY</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- ZONE 2 · glass leaderboard, top-right -->
+      <aside id="leaderboard" class="glass-panel">
+        <button id="lb-toggle" type="button">
+          COMMANDERS · <span id="lb-alive">20</span> ALIVE <span class="lb-caret">▾</span>
+        </button>
+        <div id="lb-rows"></div>
+        <div id="lb-share" title="Territory share"></div>
+      </aside>
+
+      <div id="banner" class="banner"></div>
+
+      <!-- ZONE 3 · square minimap with tech frame + controls, bottom-right -->
+      <div id="minimap-wrap" class="glass-panel">
+        <canvas id="minimap" width="190" height="190"></canvas>
+        <div class="mm-btns">
+          <button id="mm-zoom-in" type="button" title="Zoom in">+</button>
+          <button id="mm-zoom-out" type="button" title="Zoom out">−</button>
+          <button id="mm-center" type="button" title="Center on capital">◎</button>
+        </div>
+      </div>
+
+      <!-- ZONE 4 · selected-sector panel, bottom-left -->
+      <aside id="sector-panel" class="glass-panel">
+        <div class="sp-head">
+          <span id="sp-title">NO SECTOR SELECTED</span>
+          <span id="sp-owner"></span>
+        </div>
+        <div class="sp-troops-row">
+          <span id="sp-troops">–</span><small>TROOPS</small>
+        </div>
+        <div class="sp-supply-track">
+          <div id="sp-supply-fill"></div>
+          <span id="sp-supply-label">—</span>
+        </div>
+        <div class="sp-grid">
+          <div>ATTACK <strong id="sp-atk">×1.00</strong></div>
+          <div>DEFENSE <strong id="sp-def">×1.00</strong></div>
+          <div>GOLD RATE <strong id="sp-gold">+0.0/s</strong></div>
+        </div>
+        <div class="sp-spark-label">TROOP TREND</div>
+        <canvas id="sp-spark" width="232" height="30"></canvas>
+      </aside>
+
+      <!-- ZONE 5 · tactical action dock, bottom-center -->
+      <footer id="dock">
+        <div class="dock-actions">
+          <button id="dock-tech" class="dock-btn locked" type="button">
+            <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></g></svg>
+            <span>TECH</span><i class="lock-badge">PHASE 3</i>
+          </button>
+          <button id="dock-bunker" class="dock-btn" type="button">
+            <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.4l7.6 2.8v6c0 4.8-3.2 8.9-7.6 10.4C7.6 20.1 4.4 16 4.4 11.2v-6z"/></svg>
+            <span>BUNKER</span><em>40 G</em>
+          </button>
+          <button id="dock-depot" class="dock-btn" type="button">
+            <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="6" width="17" height="13"/><path d="M3.5 10h17M12 6v13M8 6v13M16 6v13"/></g></svg>
+            <span>DEPOT</span><em>60 G</em>
+          </button>
+          <button id="dock-para" class="dock-btn locked" type="button">
+            <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 11a8.5 8.5 0 0 1 17 0z" fill="currentColor" stroke="none"/><path d="M3.5 11L12 16.5 20.5 11M12 16.5V19"/><rect x="10" y="19" width="4" height="3"/></g></svg>
+            <span>PARA DROP</span><i class="lock-badge">PHASE 3</i>
+          </button>
+          <button id="dock-diplo" class="dock-btn locked" type="button">
+            <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V3.5M6 4.5h11.5L15 8l2.5 3.5H6"/></g></svg>
+            <span>PACS</span><i class="lock-badge">PHASE 3</i>
+          </button>
+        </div>
+        <div class="dock-slider">
+          <span class="hud-label">SEND</span>
+          <div class="slider-wrap">
+            <input id="pct-slider" type="range" min="25" max="100" step="25" value="50" />
+            <div class="slider-stops"><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+          </div>
+          <span id="pct-value" class="mono">50%</span>
+        </div>
+      </footer>
+
+      <!-- =========================== SUMMARY =========================== -->
+      <div id="summary-overlay" class="hidden">
+        <div class="summary-panel">
+          <div class="lobby-kicker">MATCH REPORT</div>
+          <h2 id="sum-title" class="sum-title">VICTORY</h2>
+          <p id="sum-subtitle" class="sum-subtitle"></p>
+          <div id="sum-stats"></div>
+          <div class="summary-actions">
+            <button id="btn-again" class="primary-btn" type="button">↻ PLAY AGAIN</button>
+            <button id="btn-lobby" class="ghost-btn" type="button">BACK TO LOBBY</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </body>
+</html>
