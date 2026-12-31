@@ -4,13 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>FRONTLINE: SUPPLY — Real-Time Supply-Line Strategy</title>
-    <script type="module" crossorigin src="./assets/index-B48x00FK.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-D5wSEMx1.css">
+    <script type="module" crossorigin src="./assets/index-6jh8TsRq.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-ptlo3a-5.css">
   </head>
   <body>
     <!-- ============================ LOBBY ============================ -->
-    <section id="screen-lobby" class="screen">
-      <canvas id="lobby-canvas"></canvas>
+    <!-- The capital-city painting IS the lobby backdrop (visual review,
+         defect 10): the panel floats over the city, name + big Play up
+         front, seed tucked under Advanced, rules as a short guide. -->
+    <section id="screen-lobby" class="screen" style="background-image: url('city-scene.webp')">
+      <canvas id="lobby-canvas" style="display: none"></canvas>
       <div class="lobby-shade"></div>
       <div class="lobby-panel">
         <div class="lobby-kicker" data-i18n="lobbyKicker">REAL-TIME STRATEGY · SUPPLY &amp; ENCIRCLEMENT</div>
@@ -24,29 +27,31 @@
         <label class="field-label" for="input-name" data-i18n="callsignLabel">COMMANDER NAME</label>
         <input id="input-name" class="text-input" type="text" maxlength="18" autocomplete="off" />
 
+        <button id="btn-quickplay" class="primary-btn" type="button" data-i18n="quickPlay">
+          ⚔ QUICK PLAY — SOLO vs 19 RIVALS
+        </button>
+        <p class="lobby-note" data-i18n="lobbyNote">
+          A full match against 19 rival commanders — first to hold 35% of
+          the continent wins, or be the strongest when the 8 minutes run out.
+        </p>
+
         <div class="field-label" data-i18n="colorLabel">FACTION COLOR</div>
         <div id="color-swatches" class="swatch-row"></div>
 
         <div class="field-label" data-i18n="emblemLabel">EMBLEM</div>
         <div id="emblem-picker" class="emblem-row"></div>
 
-        <label class="field-label" for="input-seed" data-i18n="seedLabel">MAP SEED</label>
-        <div class="seed-row">
-          <input id="input-seed" class="text-input seed-input" type="number" />
-          <button id="btn-random-seed" class="ghost-btn" type="button" data-i18n="randomSeed">⟳ RANDOM</button>
-        </div>
-
         <label class="field-label" for="lang-select" data-i18n="langLabel">LANGUAGE</label>
         <select id="lang-select" class="lang-select"></select>
 
-        <button id="btn-quickplay" class="primary-btn" type="button" data-i18n="quickPlay">
-          ⚔ QUICK PLAY — SOLO vs 19 RIVALS
-        </button>
-        <p class="lobby-note" data-i18n="lobbyNote">
-          Instant local match on the deterministic shared engine against 19
-          tactical bot commanders. Online lobbies arrive with the
-          multiplayer server.
-        </p>
+        <details class="lobby-advanced">
+          <summary data-i18n="advancedLabel">ADVANCED</summary>
+          <label class="field-label" for="input-seed" data-i18n="seedLabel">MAP SEED</label>
+          <div class="seed-row">
+            <input id="input-seed" class="text-input seed-input" type="number" />
+            <button id="btn-random-seed" class="ghost-btn" type="button" data-i18n="randomSeed">⟳ RANDOM</button>
+          </div>
+        </details>
 
         <div class="howto">
           <div><strong data-i18n="howtoDispatchT">DISPATCH</strong> <span data-i18n="howtoDispatch">Click your sector, then click a highlighted neighbor to send troops — clicking your own sector reinforces it — or drag an arrow. The dock slider (or keys 1–4) sets 25/50/75/95%.</span></div>
