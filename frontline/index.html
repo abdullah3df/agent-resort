@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>FRONTLINE: SUPPLY — Real-Time Supply-Line Strategy</title>
-    <script type="module" crossorigin src="./assets/index-DiPd7zZM.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Ba7ZcIJv.css">
+    <script type="module" crossorigin src="./assets/index-B48x00FK.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D5wSEMx1.css">
   </head>
   <body>
     <!-- ============================ LOBBY ============================ -->
@@ -49,7 +49,7 @@
         </p>
 
         <div class="howto">
-          <div><strong data-i18n="howtoDispatchT">DISPATCH</strong> <span data-i18n="howtoDispatch">Click your sector, then a highlighted neighbor — or drag an arrow. The dock slider (or keys 1–4) sets 25/50/75/100%.</span></div>
+          <div><strong data-i18n="howtoDispatchT">DISPATCH</strong> <span data-i18n="howtoDispatch">Click your sector, then click a highlighted neighbor to send troops — clicking your own sector reinforces it — or drag an arrow. The dock slider (or keys 1–4) sets 25/50/75/95%.</span></div>
           <div><strong data-i18n="howtoSupplyT">SUPPLY</strong> <span data-i18n="howtoSupply">Sectors cut off from your capital stop regenerating, defend at −40% and bleed 5%/s. Press L to trace your supply web.</span></div>
           <div><strong data-i18n="howtoTechT">TECH &amp; PACTS</strong> <span data-i18n="howtoTech">Spend gold in the dock: research tech, raise bunkers and depots, drop paratroops behind enemy lines — and sign 2-minute pacts. Breaking one marks you TRAITOR, map-wide.</span></div>
           <div><strong data-i18n="howtoCameraT">CAMERA</strong> <span data-i18n="howtoCamera">Drag to pan · wheel / pinch to zoom · WASD moves · click the minimap to jump.</span></div>
@@ -147,6 +147,8 @@
           <div><span data-i18n="spDefense">DEFENSE</span> <strong id="sp-def">×1.00</strong></div>
           <div><span data-i18n="spGoldRate">GOLD RATE</span> <strong id="sp-gold">+0.0/s</strong></div>
         </div>
+        <div id="sp-cut" class="sp-note sp-cut hidden"></div>
+        <div id="sp-preview" class="sp-note sp-preview hidden"></div>
         <div class="sp-spark-label" data-i18n="spTrend">TROOP TREND</div>
         <canvas id="sp-spark" width="232" height="30"></canvas>
         <div id="sp-city-row" class="hidden">
@@ -203,8 +205,8 @@
         <div class="dock-slider">
           <span class="hud-label" data-i18n="sendLabel">SEND</span>
           <div class="slider-wrap">
-            <input id="pct-slider" type="range" min="25" max="100" step="25" value="50" />
-            <div class="slider-stops"><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+            <input id="pct-slider" type="range" min="5" max="95" step="5" value="50" />
+            <div class="slider-stops"><span>25%</span><span>50%</span><span>75%</span><span>95%</span></div>
           </div>
           <span id="pct-value" class="mono">50%</span>
         </div>
