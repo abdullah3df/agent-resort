@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>FRONTLINE: SUPPLY — Real-Time Supply-Line Strategy</title>
-    <script type="module" crossorigin src="./assets/index-9RKsHS6N.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-D091a4PC.css">
+    <script type="module" crossorigin src="./assets/index-DTBbT8t8.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-9UV2J-cX.css">
   </head>
   <body>
     <!-- ============================ LOBBY ============================ -->
@@ -66,6 +66,11 @@
     <section id="screen-game" class="screen hidden">
       <canvas id="game-canvas"></canvas>
 
+      <!-- Shared backdrop for the floating panels (tech / diplomacy /
+           pause menu / phone leaderboard): covers the map only, so a tap
+           outside any open panel lands here and closes it. -->
+      <div id="panel-backdrop" class="hidden"></div>
+
       <!-- ZONE 1 · top command bar: identity + resources | timer | icon keys -->
       <header id="hud-top" class="panel-bar">
         <div class="top-left">
@@ -102,6 +107,16 @@
             <svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></g></svg>
           </button>
           <div id="menu-panel" class="hidden">
+            <div class="menu-head">
+              <div id="menu-identity">
+                <span id="menu-id-label"></span>
+                <strong id="menu-id-name"></strong>
+                <span id="menu-id-badge"></span>
+              </div>
+              <button id="btn-menu-close" type="button" data-i18n-title="titleClose" title="Close">✕</button>
+            </div>
+            <div id="menu-id-stats"></div>
+            <button id="btn-menu-switch" type="button">SWITCH</button>
             <button id="btn-menu-pause" type="button" data-i18n="menuPause">❚❚ PAUSE MATCH</button>
             <button id="btn-menu-restart" type="button" data-i18n="menuRestart">⟳ NEW MATCH (NEW MAP)</button>
             <button id="btn-menu-quit" type="button" data-i18n="menuQuit">✕ QUIT TO LOBBY</button>
@@ -116,6 +131,7 @@
         <button id="lb-toggle" type="button">
           <span data-i18n="lbTitle">COMMANDERS</span> · <span id="lb-alive">20</span> <span data-i18n="lbAlive">ALIVE</span> <span class="lb-caret">▾</span>
         </button>
+        <button id="lb-close" type="button" data-i18n-title="titleClose" title="Close">✕</button>
         <div id="lb-rows"></div>
         <div id="lb-share" data-i18n-title="titleTerritoryShare" title="Territory share"></div>
       </aside>
@@ -165,7 +181,7 @@
       <aside id="tech-panel" class="glass-panel side-panel hidden">
         <div class="panel-head">
           <span data-i18n="techTitle">TECH TREE</span>
-          <button id="tech-close" class="panel-close" type="button" title="Close">✕</button>
+          <button id="tech-close" class="panel-close" type="button" data-i18n-title="titleClose" title="Close">✕</button>
         </div>
         <div class="panel-sub" data-i18n="techSub">Three branches, two tiers each. Tier II needs Tier I. Effects are live the moment research completes.</div>
         <div id="tech-cards"></div>
@@ -175,7 +191,7 @@
       <aside id="diplo-panel" class="glass-panel side-panel hidden">
         <div class="panel-head">
           <span data-i18n="diploTitle">DIPLOMACY</span>
-          <button id="diplo-close" class="panel-close" type="button" title="Close">✕</button>
+          <button id="diplo-close" class="panel-close" type="button" data-i18n-title="titleClose" title="Close">✕</button>
         </div>
         <div class="panel-sub" data-i18n="diploSub">Non-aggression pacts last 2:00. Allies cannot be attacked — breaking a pact marks the breaker TRAITOR for 30 s, map-wide.</div>
         <div id="diplo-rows"></div>
