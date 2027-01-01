@@ -4,7 +4,29 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>FRONTLINE: SUPPLY — Real-Time Supply-Line Strategy</title>
-    <script type="module" crossorigin src="./assets/index-ph18IbyA.js"></script>
+    <!-- Barlow Condensed 700+800: the Cloisonné map's typeface (Claude's
+         integration notes — loaded before the first frame). Self-hosted
+         (public/fonts/) so the canvas never waits on a network font and
+         never falls back: conformance fix 5. -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/barlow-condensed-700.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="./fonts/barlow-condensed-800.woff2" />
+    <style>
+      @font-face {
+        font-family: "Barlow Condensed";
+        src: url("./fonts/barlow-condensed-700.woff2") format("woff2");
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "Barlow Condensed";
+        src: url("./fonts/barlow-condensed-800.woff2") format("woff2");
+        font-weight: 800;
+        font-style: normal;
+        font-display: swap;
+      }
+    </style>
+    <script type="module" crossorigin src="./assets/index-CJHLKX5t.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-BMMnmQ9E.css">
   </head>
   <body>
