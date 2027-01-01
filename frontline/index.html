@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>FRONTLINE: SUPPLY — Real-Time Supply-Line Strategy</title>
-    <script type="module" crossorigin src="./assets/index-CqAWTkQ5.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-0pFqrO0P.css">
+    <script type="module" crossorigin src="./assets/index-S3yfGZB4.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DOqsNxF9.css">
   </head>
   <body>
     <!-- ============================ LOBBY ============================ -->
@@ -53,7 +53,8 @@
           </div>
         </details>
 
-        <div class="howto">
+        <button id="btn-howto" class="ghost-btn howto-btn" type="button" data-i18n="howtoBtn">HOW TO PLAY</button>
+        <div class="howto hidden">
           <div><strong data-i18n="howtoDispatchT">DISPATCH</strong> <span data-i18n="howtoDispatch">Click your sector, then click a highlighted neighbor to send troops — clicking your own sector reinforces it — or drag an arrow. The dock slider (or keys 1–4) sets 25/50/75/95%.</span></div>
           <div><strong data-i18n="howtoSupplyT">SUPPLY</strong> <span data-i18n="howtoSupply">Sectors cut off from your capital stop regenerating, defend at −40% and bleed 5%/s. Press L to trace your supply web.</span></div>
           <div><strong data-i18n="howtoTechT">TECH &amp; PACTS</strong> <span data-i18n="howtoTech">Spend gold in the dock: research tech, raise bunkers and depots, drop paratroops behind enemy lines — and sign 2-minute pacts. Breaking one marks you TRAITOR, map-wide.</span></div>
@@ -233,7 +234,7 @@
             <span data-i18n="dockPara">PARA DROP</span><em id="dock-para-state">TECH</em>
           </button>
           <button id="dock-diplo" class="dock-btn" type="button" data-i18n-title="titleDiplo" title="Diplomacy — pacts & betrayal">
-            <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V3.5M6 4.5h11.5L15 8l2.5 3.5H6"/></g></svg>
+            <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="9" cy="12" r="5.2"/><circle cx="15" cy="12" r="5.2"/></g></svg>
             <span data-i18n="dockPacts">PACTS</span><em id="dock-diplo-state">—</em>
           </button>
         </div>
