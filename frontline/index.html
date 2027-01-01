@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>FRONTLINE: SUPPLY — Real-Time Supply-Line Strategy</title>
-    <script type="module" crossorigin src="./assets/index-B-bAT9Hz.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Mim_XBHN.css">
+    <script type="module" crossorigin src="/assets/index-B1IfspSE.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Bz0tPpLP.css">
   </head>
   <body>
     <!-- ============================ LOBBY ============================ -->
@@ -201,6 +201,14 @@
 
       <!-- ZONE 5 · tactical action dock, bottom-center -->
       <footer id="dock">
+        <!-- First-minute hints (audit defect 2): a 3-step, plain-words
+             walkthrough in the bottom bar — never over the map. The
+             player steps through at their own pace or closes it. -->
+        <div id="hint-bar" class="hidden">
+          <span id="hint-text"></span>
+          <button id="hint-next" type="button">NEXT</button>
+          <button id="hint-close" type="button" data-i18n-title="titleClose" title="Close">✕</button>
+        </div>
         <div class="dock-actions">
           <button id="dock-tech" class="dock-btn" type="button" data-i18n-title="titleTech" title="Tech tree">
             <svg viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></g></svg>
