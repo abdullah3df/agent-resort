@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>FRONTLINE: SUPPLY — Real-Time Supply-Line Strategy</title>
-    <script type="module" crossorigin src="./assets/index-B1IfspSE.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Bz0tPpLP.css">
+    <script type="module" crossorigin src="./assets/index-CqAWTkQ5.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-0pFqrO0P.css">
   </head>
   <body>
     <!-- ============================ LOBBY ============================ -->
@@ -201,7 +201,13 @@
 
       <!-- ZONE 5 · tactical action dock, bottom-center -->
       <footer id="dock">
-        <!-- First-minute hints (audit defect 2): a 3-step, plain-words
+        <!-- Opening-truce countdown (fix 5): while the bots' grace
+             minute runs, the dock says exactly how long the player has
+             left to expand unattacked. In the dock, never over the map. -->
+        <div id="truce-bar" class="hidden">
+          <span id="truce-text"></span>
+        </div>
+        <!-- First-minute hints (audit defect 2): a 4-step, plain-words
              walkthrough in the bottom bar — never over the map. The
              player steps through at their own pace or closes it. -->
         <div id="hint-bar" class="hidden">
